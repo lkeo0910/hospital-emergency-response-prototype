@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hospital Emergency Response — Milestone 2 Interactive Prototype</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Open+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-view">Skip to main operational workspace</a>
+
+  <header class="topbar">
+    <div>
+      <h1 class="brand-title">Hospital Emergency Response — Resource Coordination</h1>
+      <p class="brand-sub">ISYS3416 Milestone 2 Prototype · SGS-Group2 Team 01 · Layered MVC + Adapter Architecture</p>
+    </div>
+    <div id="active-user-pill" class="user-pill" aria-live="polite"></div>
+  </header>
+
+  <nav class="main-nav" aria-label="Hospital functional modules">
+    <button type="button" class="nav-btn active" data-route="beds">F01: Beds (UC-01/02)</button>
+    <button type="button" class="nav-btn" data-route="discharges">F02: Discharges (UC-03/04)</button>
+    <button type="button" class="nav-btn" data-route="staffing">F03: Staffing (UC-05/06)</button>
+    <button type="button" class="nav-btn" data-route="equipment">F04: Equipment (UC-07/08)</button>
+    <button type="button" class="nav-btn" data-route="dashboard">F05: Dashboard (UC-09)</button>
+    <button type="button" class="nav-btn" data-route="customise">F05: Customise (UC-10)</button>
+    <button type="button" class="nav-btn" data-route="admin">F06: Reference Admin (UC-11)</button>
+    <button type="button" class="nav-btn" data-route="sync">F06: System Sync &amp; Logs (UC-12)</button>
+  </nav>
+
+  <div class="container">
+    <div id="demo-panel-root"></div>
+    <main id="main-view" tabindex="-1"></main>
+  </div>
+
+  <footer class="site-footer">
+    ISYS3416 Milestone 2 Prototype · Simulated adapters &amp; demonstration persona switcher · SGS-Group2 Team 01
+  </footer>
+
+  <script src="./js/app.bundle.js"></script>
+</body>
+</html>
