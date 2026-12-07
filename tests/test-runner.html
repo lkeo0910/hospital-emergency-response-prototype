@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Prototype Automated Test Runner</title>
+  <style>
+    body { font-family: "Segoe UI", sans-serif; margin: 24px; background: #f8fafc; color: #0f172a; }
+    h1 { margin-bottom: 6px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; background: #fff; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 12px; text-align: left; }
+    th { background: #e2e8f0; }
+    .PASS { color: #0d6635; font-weight: 700; }
+    .FAIL { color: #a11a24; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>Hospital Emergency Response — Prototype Automated Verification</h1>
+  <p id="summary">Running tests...</p>
+  <table>
+    <thead><tr><th>Test ID</th><th>Scenario</th><th>Status</th><th>Detail</th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <script type="module">
+    import { runAllTests } from './test-suite.js';
+    const results = runAllTests();
+    const passed = results.filter(r => r.status === 'PASS').length;
+    const failed = results.filter(r => r.status === 'FAIL').length;
+    document.getElementById('summary').textContent = `Executed ${results.length} test groups: ${passed} PASSED, ${failed} FAILED.`;
+    document.getElementById('summary').dataset.passed = passed;
+    document.getElementById('summary').dataset.failed = failed;
+    document.getElementById('tbody').innerHTML = results.map(r => `
+      <tr>
+        <td><strong>${r.id}</strong></td>
+        <td>${r.desc}</td>
+        <td class="${r.status}">${r.status}</td>
+        <td>${r.detail}</td>
+      </tr>
+    `).join('');
+  </script>
+</body>
+</html>
