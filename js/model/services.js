@@ -182,7 +182,13 @@ export class DischargeService {
         if (filter.period === 'next-6h') {
           if (refTime > now + 6 * 3600000 || refTime < now - 24 * 3600000) return false;
         } else if (filter.period === 'today') {
-          if (Math.abs(now - refTime) > 24 * 3600000) return false;
+          const ictOffsetMs = 7 * 3600000;
+          const nowIct = new Date(now + ictOffsetMs);
+          const startOfTodayIctMs = Date.UTC(nowIct.getUTCFullYear(), nowIct.getUTCMonth(), nowIct.getUTCDate()) - ictOffsetMs;
+          const endOfTodayIctMs = startOfTodayIctMs + 24 * 3600000;
+          if (refTime < startOfTodayIctMs || refTime >= endOfTodayIctMs) return false;
+        } else if (filter.period === 'last-24h') {
+          if (refTime < now - 24 * 3600000 || refTime > now) return false;
         } else if (filter.period === 'empty-window') {
           return false;
         }
@@ -529,12 +535,7 @@ export class ReferenceAdminService {
     });
   }
 
-  deactivateReference(session, category, id) {
-    this.authGuard.requirePermission(session, 'admin:manage');
-    const existing = this.refRepo.findById(category, id);
-    if (!existing) throw new ValidationError(`Reference "${id}" not found.`, 'id');
-
-    // Dependency check (FR-43 / AC-43)
+  getDependencies(category, id) {
     const dependents = [];
     if (category === ReferenceCategory.WARD) {
       this.bedRepo.findAll().filter((b) => b.wardId === id).forEach((b) => dependents.push(`Bed ${b.bedId}`));
@@ -549,6 +550,16 @@ export class ReferenceAdminService {
     } else if (category === ReferenceCategory.LOCATION) {
       this.equipRepo.findAll().filter((e) => e.locationId === id).forEach((e) => dependents.push(`Equipment ${e.equipmentId}`));
     }
+    return dependents;
+  }
+
+  deactivateReference(session, category, id) {
+    this.authGuard.requirePermission(session, 'admin:manage');
+    const existing = this.refRepo.findById(category, id);
+    if (!existing) throw new ValidationError(`Reference "${id}" not found.`, 'id');
+
+    // Dependency check (FR-43 / AC-43)
+    const dependents = this.getDependencies(category, id);
 
     if (dependents.length > 0) {
       const msg = `Cannot deactivate ${category} "${id}": active operational records depend on it (${dependents.join(', ')}).`;

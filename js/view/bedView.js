@@ -3,7 +3,14 @@
  * Pure view layer: renders view-model and dispatches UI actions to BedController.
  */
 import { BedStatus } from '../model/entities.js';
-import { escapeHtml, formatHospitalTime, renderBanner, renderStatusBadge } from './uiHelpers.js';
+import { getAllowedBedTransitions } from '../model/validationRules.js';
+import {
+  escapeHtml,
+  focusAndReveal,
+  formatShortHospitalTime,
+  renderBanner,
+  renderStatusBadge,
+} from './uiHelpers.js';
 
 export class BedView {
   constructor(rootEl, controller) {
@@ -18,7 +25,7 @@ export class BedView {
         <div class="panel-header">
           <div>
             <h2 id="f01-heading">F01: Bed Availability (UC-01 / UC-02)</h2>
-            <p class="subtitle">Permitted wards: <strong>${escapeHtml(scopeText)}</strong> · Only <strong>Ready</strong> beds count as available · <em>${escapeHtml(vm.freshnessThresholdNote)}</em></p>
+            <p class="subtitle">Permitted wards: <strong>${escapeHtml(scopeText)}</strong> · Only <strong>Ready</strong> beds count as available · All times ICT (UTC+7) · <em>${escapeHtml(vm.freshnessThresholdNote)}</em></p>
           </div>
           <div class="metric-pill" aria-label="Available Ready beds count">
             Available (Ready): <strong>${vm.availableCount}</strong>
@@ -47,12 +54,14 @@ export class BedView {
           </div>
         </form>
 
+        ${!vm.canEdit ? '<div class="readonly-notice" role="note">To update bed status, switch to Authorised ward staff or Hospital Administrator.</div>' : ''}
+
         ${this._renderBody(vm)}
-        ${vm.editorOpen && vm.selectedBed ? this._renderEditor(vm) : ''}
       </section>
     `;
 
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
   _renderBody(vm) {
@@ -71,9 +80,12 @@ export class BedView {
       return `
         <div class="state-box" role="status">
           <p><strong>No matching beds found</strong> for the selected ward and category filters (not zero capacity).</p>
+          <button type="button" id="bed-clear-filters" class="btn btn-secondary">Clear filters</button>
         </div>
       `;
     }
+
+    const activeEditId = vm.editorOpen && vm.selectedBed ? vm.selectedBed.bedId : null;
 
     return `
       <div class="table-wrap" role="region" aria-label="Bed availability list" tabindex="0">
@@ -84,35 +96,45 @@ export class BedView {
               <th>Ward</th>
               <th>Category</th>
               <th>Status</th>
-              <th>Last Updated / Freshness</th>
+              <th>Last Updated (ICT) / Freshness</th>
               <th>Version</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             ${vm.items.map((b) => {
-              const freshnessBadge = b.freshnessState === 'stale'
-                ? '<span class="badge badge-warning">▲ Stale data</span>'
-                : b.freshnessState === 'unknown'
-                  ? '<span class="badge badge-unknown">? Freshness unknown</span>'
-                  : '';
+              const isUnknown = b.freshnessState === 'unknown' || !b.updatedAtUtc;
+              const freshnessHtml = isUnknown
+                ? '<span class="badge badge-unknown"><span class="badge-icon" aria-hidden="true">?</span><span>Unknown update time</span></span>'
+                : b.freshnessState === 'stale'
+                  ? `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div><div><span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">▲</span><span>Stale data</span></span></div>`
+                  : `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div>`;
+
+              const inlineRow = activeEditId === b.bedId
+                ? `
+                  <tr class="inline-panel-row" data-inline-for="${escapeHtml(b.bedId)}">
+                    <td colspan="7" class="inline-panel-cell">
+                      <div class="inline-panel">${this._renderEditor(vm)}</div>
+                    </td>
+                  </tr>
+                `
+                : '';
+
               return `
                 <tr>
                   <td><strong>${escapeHtml(b.bedId)}</strong></td>
                   <td>${escapeHtml(b.wardId)}</td>
                   <td>${escapeHtml(b.category)}</td>
                   <td>${renderStatusBadge(b.status)}</td>
-                  <td>
-                    <div>${escapeHtml(formatHospitalTime(b.updatedAtUtc))}</div>
-                    ${freshnessBadge ? `<div>${freshnessBadge}</div>` : ''}
-                  </td>
+                  <td>${freshnessHtml}</td>
                   <td>v${b.version}</td>
                   <td>
-                    <button type="button" class="btn btn-sm btn-secondary bed-edit-btn" data-bed-id="${escapeHtml(b.bedId)}">
+                    <button type="button" class="btn btn-sm btn-secondary bed-edit-btn" data-bed-id="${escapeHtml(b.bedId)}" aria-expanded="${activeEditId === b.bedId}">
                       ${vm.canEdit ? 'Update status' : 'Attempt update (RBAC check)'}
                     </button>
                   </td>
                 </tr>
+                ${inlineRow}
               `;
             }).join('')}
           </tbody>
@@ -123,6 +145,13 @@ export class BedView {
 
   _renderEditor(vm) {
     const b = vm.selectedBed;
+    const allowedNext = getAllowedBedTransitions(b.status);
+    const statusChoices = vm.exposeInvalidTestOptions
+      ? Object.values(BedStatus)
+      : Array.from(new Set([b.status, ...allowedNext]));
+    const statusInvalid = Boolean(vm.editorError && vm.editorField === 'status');
+    const evidenceInvalid = Boolean(vm.editorError && vm.editorField === 'evidenceNote');
+
     return `
       <div class="editor-card" role="region" aria-labelledby="bed-editor-heading">
         <div class="editor-header">
@@ -136,15 +165,15 @@ export class BedView {
           <input type="hidden" name="expectedVersion" value="${b.version}">
           <div class="field">
             <label for="bed-next-status">Proposed status</label>
-            <select id="bed-next-status" name="status">
+            <select id="bed-next-status" name="status"${statusInvalid ? ' aria-invalid="true"' : ''}>
               <option value="">-- Select status --</option>
-              ${Object.values(BedStatus).map((s) => `<option value="${escapeHtml(s)}"${b.status === s ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-              <option value="RESERVED">RESERVED (Invalid test code)</option>
+              ${statusChoices.map((s) => `<option value="${escapeHtml(s)}"${b.status === s ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+              ${vm.exposeInvalidTestOptions ? '<option value="RESERVED">RESERVED (Invalid test code)</option>' : ''}
             </select>
           </div>
           <div class="field">
             <label for="bed-evidence">Operational evidence / reason</label>
-            <input id="bed-evidence" name="evidenceNote" type="text" value="${escapeHtml(b.evidenceNote)}" placeholder="e.g., Cleaning sign-off, Linked admission, Repair clearance">
+            <input id="bed-evidence" name="evidenceNote" type="text" value="${escapeHtml(b.evidenceNote)}"${evidenceInvalid ? ' aria-invalid="true"' : ''} placeholder="e.g., Cleaning sign-off, Linked admission, Repair clearance">
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save bed status</button>
@@ -163,6 +192,10 @@ export class BedView {
         const fd = new FormData(filterForm);
         this.controller.loadBeds({ wardId: fd.get('wardId'), category: fd.get('category') }, this);
       });
+    }
+    const clearBtn = this.rootEl.querySelector('#bed-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadBeds({ wardId: 'ALL', category: 'ALL' }, this));
     }
     const retryBtn = this.rootEl.querySelector('#bed-retry-btn');
     if (retryBtn) {
@@ -188,6 +221,29 @@ export class BedView {
     const cancelBtn = this.rootEl.querySelector('#bed-cancel-btn');
     if (cancelBtn) {
       cancelBtn.addEventListener('click', () => this.controller.cancelEditor(this));
+    }
+    if (editorForm) {
+      editorForm.closest('.inline-panel')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.controller.cancelEditor(this);
+        }
+      });
+    }
+  }
+
+  _applyFocus(vm) {
+    const target = vm.focusTarget;
+    if (!target) return;
+    this.controller.state.focusTarget = null;
+    if (target === 'editor') {
+      focusAndReveal(this.rootEl.querySelector('#bed-next-status'));
+    } else if (target === 'editorError') {
+      const sel = vm.editorField === 'evidenceNote' ? '#bed-evidence' : '#bed-next-status';
+      focusAndReveal(this.rootEl.querySelector(sel));
+    } else if (target.type === 'row' && target.bedId) {
+      const btn = Array.from(this.rootEl.querySelectorAll('.bed-edit-btn')).find((b) => b.dataset.bedId === target.bedId);
+      focusAndReveal(btn);
     }
   }
 }

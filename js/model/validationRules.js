@@ -19,6 +19,10 @@ const BED_TRANSITIONS = Object.freeze({
 
 const VALID_BED_STATUSES = new Set(Object.values(BedStatus));
 
+export function getAllowedBedTransitions(currentStatus) {
+  return BED_TRANSITIONS[currentStatus] ? [...BED_TRANSITIONS[currentStatus]] : [];
+}
+
 /**
  * Validates a bed status transition under A1 Section 3.1.5.
  * Unchanged status is treated as a no-op (not an error, not a new transition).
@@ -71,6 +75,10 @@ const DISCHARGE_TRANSITIONS = Object.freeze({
 });
 
 const VALID_DISCHARGE_STATUSES = new Set(Object.values(DischargeStatus));
+
+export function getAllowedDischargeTransitions(currentStatus) {
+  return DISCHARGE_TRANSITIONS[currentStatus] ? [...DISCHARGE_TRANSITIONS[currentStatus]] : [];
+}
 
 /**
  * Validates discharge status transition and UTC chronology under A1 Section 3.2.5.

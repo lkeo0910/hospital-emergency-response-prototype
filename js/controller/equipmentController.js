@@ -21,6 +21,7 @@ export class EquipmentController {
       editorField: null,
       conflictRecord: null,
       banner: null,
+      focusTarget: null,
     };
   }
 
@@ -28,6 +29,7 @@ export class EquipmentController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -50,19 +52,23 @@ export class EquipmentController {
     try {
       this.state.selectedItem = { ...this.equipmentService.getEquipmentById(this.getSession(), equipmentId) };
       this.state.editorOpen = true;
+      this.state.focusTarget = 'editor';
     } catch (err) {
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const equipmentId = this.state.selectedItem ? this.state.selectedItem.equipmentId : null;
     this.state.editorOpen = false;
     this.state.selectedItem = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Equipment update cancelled. Committed state and change history preserved.' };
+    this.state.focusTarget = equipmentId ? { type: 'row', equipmentId } : null;
     view.render(this.getViewModel());
   }
 
@@ -79,6 +85,7 @@ export class EquipmentController {
         text: `Equipment ${equipmentId} updated: ${res.updated.condition} / ${res.updated.availability} at ${res.updated.locationId} (v${res.updated.version}).`,
       };
       this.state.items = this.equipmentService.queryEquipment(this.getSession(), this.state.filter).items;
+      this.state.focusTarget = { type: 'row', equipmentId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
@@ -86,6 +93,7 @@ export class EquipmentController {
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }
@@ -97,6 +105,7 @@ export class EquipmentController {
       types: this.refRepo.findByCategory('EquipmentType').filter((t) => t.active),
       locations: this.refRepo.findByCategory('Location').filter((l) => l.active),
       canEdit: this.policy.hasCapability(session, 'equipment:update'),
+      exposeInvalidTestOptions: Boolean(this.equipmentService.simConfig?.exposeInvalidTestOptions),
       session,
     };
   }

@@ -10,7 +10,7 @@ const ROUTE_SCOPES = {
   beds: {
     label: 'F01 Beds',
     selects: ['bedFreshness'],
-    toggles: ['delay', 'bedOutage', 'persistFail', 'conflict'],
+    toggles: ['delay', 'bedOutage', 'persistFail', 'conflict', 'invalidOpts'],
   },
   discharges: {
     label: 'F02 Discharges',
@@ -25,7 +25,7 @@ const ROUTE_SCOPES = {
   equipment: {
     label: 'F04 Equipment',
     selects: [],
-    toggles: ['delay', 'eqOutage', 'persistFail', 'conflict'],
+    toggles: ['delay', 'eqOutage', 'persistFail', 'conflict', 'invalidOpts'],
   },
   dashboard: {
     label: 'F05 Dashboard',
@@ -110,6 +110,12 @@ const TOGGLE_DEFS = {
     isChecked: (cfg) => cfg.personalViewsEnabled,
     onChange: (cfg, v) => { cfg.personalViewsEnabled = v; },
   },
+  invalidOpts: {
+    id: 'sim-invalid-opts',
+    label: 'Expose invalid test codes in editor (A1 negative tests)',
+    isChecked: (cfg) => Boolean(cfg.exposeInvalidTestOptions),
+    onChange: (cfg, v) => { cfg.exposeInvalidTestOptions = v; },
+  },
 };
 
 export class DemoPanelView {
@@ -121,7 +127,7 @@ export class DemoPanelView {
     this.onPersonaChange = onPersonaChange;
     this.onSimChange = onSimChange;
     this.onReset = onReset;
-    this.collapsed = false;
+    this.collapsed = true;
   }
 
   render() {

@@ -20,19 +20,25 @@ export class AdminController {
       formField: null,
       banner: null,
       accessError: null,
+      focusTarget: null,
     };
     this.syncState = {
       overview: null,
       lastRun: null,
       banner: null,
       accessError: null,
+      focusTarget: null,
     };
   }
 
-  loadReferences(category = this.refState.category, view) {
+  loadReferences(category = this.refState.category, view, focusTab = false) {
     this.refState.category = category;
     this.refState.accessError = null;
+    this.refState.formMode = null;
+    this.refState.selectedId = null;
     this.refState.formError = null;
+    this.refState.formField = null;
+    this.refState.focusTarget = focusTab ? { type: 'tab', category } : null;
     try {
       this.refState.items = this.refAdminService.listByCategory(this.getSession(), category);
     } catch (err) {
@@ -48,19 +54,25 @@ export class AdminController {
     this.refState.formError = null;
     this.refState.formField = null;
     this.refState.banner = null;
+    this.refState.focusTarget = { type: mode === 'create' ? 'ref-id' : 'ref-name', id };
     view.render(this.getRefViewModel());
   }
 
   cancelRefForm(view) {
+    const prevMode = this.refState.formMode;
+    const prevId = this.refState.selectedId;
     this.refState.formMode = null;
     this.refState.formError = null;
+    this.refState.formField = null;
     this.refState.banner = { type: 'info', text: 'Reference edit cancelled. Existing knowledge-level data preserved.' };
+    this.refState.focusTarget = prevMode === 'edit' && prevId ? { type: 'edit-btn', id: prevId } : { type: 'add-btn' };
     view.render(this.getRefViewModel());
   }
 
   saveReference(dto, view) {
     this.refState.formError = null;
     this.refState.formField = null;
+    this.refState.focusTarget = null;
     try {
       const res = this.refAdminService.upsertReference(this.getSession(), this.refState.category, {
         ...dto,
@@ -73,9 +85,11 @@ export class AdminController {
         type: 'success',
         text: `${this.refState.category} "${res.updated.id}" saved (v${res.updated.version}) with audit entry.`,
       };
+      this.refState.focusTarget = { type: 'saved', id: res.updated.id };
     } catch (err) {
       this.refState.formError = err.message;
       this.refState.formField = err.field || null;
+      this.refState.focusTarget = { type: 'form-error', field: err.field || 'id' };
     }
     view.render(this.getRefViewModel());
   }
@@ -83,6 +97,7 @@ export class AdminController {
   deactivateReference(id, view) {
     this.refState.formError = null;
     this.refState.banner = null;
+    this.refState.focusTarget = null;
     try {
       const res = this.refAdminService.deactivateReference(this.getSession(), this.refState.category, id);
       this.refState.items = this.refAdminService.listByCategory(this.getSession(), this.refState.category);
@@ -90,14 +105,17 @@ export class AdminController {
         type: 'success',
         text: `${this.refState.category} "${res.updated.id}" deactivated and recorded in audit trail.`,
       };
+      this.refState.focusTarget = { type: 'banner' };
     } catch (err) {
       this.refState.banner = { type: 'error', text: err.message };
+      this.refState.focusTarget = { type: 'banner' };
     }
     view.render(this.getRefViewModel());
   }
 
   loadSync(view) {
     this.syncState.accessError = null;
+    this.syncState.focusTarget = null;
     try {
       this.syncState.overview = this.syncService.getOverview(this.getSession());
     } catch (err) {
@@ -109,6 +127,7 @@ export class AdminController {
 
   startSync(connectionId, view) {
     this.syncState.banner = null;
+    this.syncState.focusTarget = null;
     try {
       const result = this.syncService.executeSync(this.getSession(), connectionId);
       this.syncState.lastRun = result.summary;
@@ -121,20 +140,42 @@ export class AdminController {
       } else {
         this.syncState.banner = {
           type: 'success',
-          text: `Sync ${result.summary.runId} completed. Accepted: ${result.summary.acceptedCount}, Skipped: ${result.summary.duplicateCount}, Rejected: ${result.summary.rejectedCount}, Conflicts: ${result.summary.conflictCount}.`,
+          text: `Sync ${result.summary.runId} completed. Accepted: ${result.summary.acceptedCount}, Skipped (duplicate): ${result.summary.duplicateCount}, Rejected: ${result.summary.rejectedCount}, Conflicts: ${result.summary.conflictCount}, Failed: ${result.summary.failedCount}.`,
         };
       }
+      this.syncState.focusTarget = 'banner';
     } catch (err) {
       this.syncState.banner = { type: 'error', text: err.message };
+      this.syncState.focusTarget = 'banner';
     }
     view.render(this.getSyncViewModel());
   }
 
+  consumeRefFocusTarget() {
+    const ft = this.refState.focusTarget;
+    this.refState.focusTarget = null;
+    return ft;
+  }
+
+  consumeSyncFocusTarget() {
+    const ft = this.syncState.focusTarget;
+    this.syncState.focusTarget = null;
+    return ft;
+  }
+
   getRefViewModel() {
     const selectedItem = this.refState.items.find((i) => i.id === this.refState.selectedId) || null;
+    const dependenciesById = {};
+    for (const item of this.refState.items) {
+      dependenciesById[item.id] =
+        typeof this.refAdminService.getDependencies === 'function'
+          ? this.refAdminService.getDependencies(this.refState.category, item.id)
+          : [];
+    }
     return {
       ...this.refState,
       selectedItem,
+      dependenciesById,
       categories: Object.values(ReferenceCategory),
       session: this.getSession(),
     };

@@ -23,6 +23,7 @@ export class BedController {
       editorField: null,
       conflictRecord: null,
       banner: null,
+      focusTarget: null,
     };
   }
 
@@ -30,6 +31,7 @@ export class BedController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -55,19 +57,23 @@ export class BedController {
       const bed = this.bedService.getBedById(this.getSession(), bedId);
       this.state.selectedBed = { ...bed };
       this.state.editorOpen = true;
+      this.state.focusTarget = 'editor';
     } catch (err) {
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const prevBedId = this.state.selectedBed ? this.state.selectedBed.bedId : null;
     this.state.editorOpen = false;
     this.state.selectedBed = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Bed status edit cancelled. Committed record and change history preserved.' };
+    this.state.focusTarget = prevBedId ? { type: 'row', bedId: prevBedId } : null;
     view.render(this.getViewModel());
   }
 
@@ -91,6 +97,7 @@ export class BedController {
       const refreshed = this.bedService.queryBeds(this.getSession(), this.state.filter);
       this.state.items = refreshed.items;
       this.state.availableCount = refreshed.availableCount;
+      this.state.focusTarget = { type: 'row', bedId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
@@ -98,6 +105,7 @@ export class BedController {
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }
@@ -110,6 +118,7 @@ export class BedController {
       wards,
       categories: ['ICU', 'Trauma', 'Observation', 'General', 'Isolation'],
       canEdit: this.policy.hasCapability(session, 'bed:update'),
+      exposeInvalidTestOptions: Boolean(this.bedService.simConfig?.exposeInvalidTestOptions),
       session,
     };
   }

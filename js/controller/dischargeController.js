@@ -17,10 +17,13 @@ export class DischargeController {
       items: [],
       inspectedStay: null,
       editorOpen: false,
+      editorDraft: null,
       editorError: null,
       editorField: null,
       conflictRecord: null,
       banner: null,
+      lastTrigger: null,
+      focusTarget: null,
     };
   }
 
@@ -28,6 +31,7 @@ export class DischargeController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -44,13 +48,31 @@ export class DischargeController {
 
   inspectStay(stayId, view) {
     this.state.banner = null;
+    this.state.editorError = null;
+    this.state.editorField = null;
+    this.state.editorDraft = null;
     try {
       this.state.inspectedStay = { ...this.dischargeService.getStayDetails(this.getSession(), stayId) };
       this.state.editorOpen = false;
+      this.state.lastTrigger = 'view';
+      this.state.focusTarget = 'detail';
     } catch (err) {
       this.state.inspectedStay = null;
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
+    view.render(this.getViewModel());
+  }
+
+  closeDetail(view) {
+    const stayId = this.state.inspectedStay ? this.state.inspectedStay.stayId : null;
+    this.state.inspectedStay = null;
+    this.state.editorOpen = false;
+    this.state.editorDraft = null;
+    this.state.editorError = null;
+    this.state.editorField = null;
+    this.state.conflictRecord = null;
+    this.state.focusTarget = stayId ? { type: 'viewBtn', stayId } : null;
     view.render(this.getViewModel());
   }
 
@@ -58,22 +80,31 @@ export class DischargeController {
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
+    this.state.editorDraft = null;
     this.state.banner = null;
     try {
       this.state.inspectedStay = { ...this.dischargeService.getStayDetails(this.getSession(), stayId) };
       this.state.editorOpen = true;
+      this.state.lastTrigger = 'edit';
+      this.state.focusTarget = 'editor';
     } catch (err) {
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const stayId = this.state.inspectedStay ? this.state.inspectedStay.stayId : null;
+    const trigger = this.state.lastTrigger;
     this.state.editorOpen = false;
+    this.state.inspectedStay = null;
+    this.state.editorDraft = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Discharge update cancelled. Committed stay record and bed status preserved.' };
+    this.state.focusTarget = stayId ? { type: trigger === 'view' ? 'viewBtn' : 'editBtn', stayId } : null;
     view.render(this.getViewModel());
   }
 
@@ -84,19 +115,25 @@ export class DischargeController {
     try {
       const res = this.dischargeService.updateDischarge(this.getSession(), stayId, payload, expectedVersion);
       this.state.editorOpen = false;
-      this.state.inspectedStay = { ...res.updated };
+      this.state.inspectedStay = null;
+      this.state.editorDraft = null;
       this.state.banner = {
         type: 'success',
         text: `Stay ${stayId} updated to "${res.updated.dischargeStatus}" (v${res.updated.version}). Linked bed ${res.updated.bedId} readiness was NOT automatically changed.`,
       };
       this.state.items = this.dischargeService.queryDischarges(this.getSession(), this.state.filter).items;
+      this.state.focusTarget = { type: 'editBtn', stayId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
         this.state.inspectedStay = { ...err.latestRecord };
+        this.state.editorDraft = null;
+      } else {
+        this.state.editorDraft = { ...payload };
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }

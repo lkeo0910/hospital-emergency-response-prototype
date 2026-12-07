@@ -55,7 +55,17 @@ export class PowerBIAdapter {
     }
     if (metrics.includes('staffingTotal')) {
       const totalStaff = staffing.reduce((acc, s) => acc + s.availableCount, 0);
-      visuals.push({ id: 'staffingTotal', title: 'Recorded Available Staff', value: totalStaff, total: staffing.length, unit: 'staff across recorded slots', category: 'Staffing', updatedAtUtc: categoryUpdatedAt(delaySeconds), isStale });
+      visuals.push({
+        id: 'staffingTotal',
+        title: 'Recorded Available Staff',
+        value: totalStaff,
+        total: staffing.length,
+        unit: 'staff across recorded slots',
+        displayFormat: 'count-across-slots',
+        category: 'Staffing',
+        updatedAtUtc: categoryUpdatedAt(delaySeconds),
+        isStale,
+      });
     }
     if (metrics.includes('operationalEquip')) {
       const opAvail = equipment.filter((e) => e.condition === 'Operational' && e.availability === 'Available').length;

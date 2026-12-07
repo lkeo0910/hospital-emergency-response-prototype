@@ -56,6 +56,7 @@ export function createHospitalApp(initialPersonaId = DEMO_PERSONAS[4].userId) {
     failNextPersistence: false,
     injectConcurrencyConflict: false,
     personalViewsEnabled: true,
+    exposeInvalidTestOptions: false,
     syncScenario: 'mixed',
   };
 
@@ -127,6 +128,7 @@ export function createHospitalApp(initialPersonaId = DEMO_PERSONAS[4].userId) {
       simConfig.failNextPersistence = false;
       simConfig.injectConcurrencyConflict = false;
       simConfig.bedFreshnessMode = 'normal';
+      simConfig.exposeInvalidTestOptions = false;
       simConfig.syncScenario = 'mixed';
     },
   };
@@ -223,6 +225,7 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
       demoPanel.render();
       await navigate('beds');
       app.controllers.bed.openEditor('B-101', views.beds);
+      window.scrollTo(0, 0);
     } else if (scene === 'f02-edit') {
       app.setSessionById('usr-ward-ed-icu');
       updateUserHeader();
@@ -260,6 +263,7 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
       app.setSessionById('usr-staff-01');
       app.simConfig.delayDashboardData = true;
       updateUserHeader();
+      demoPanel.collapsed = false;
       demoPanel.render();
       await navigate('dashboard');
     } else if (scene === 'f05-customise') {
@@ -284,6 +288,7 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
     } else if (scene === 'f06-sync') {
       app.setSessionById('usr-admin-01');
       updateUserHeader();
+      demoPanel.collapsed = false;
       demoPanel.render();
       await navigate('sync');
       app.controllers.admin.startSync('CONN-HOSP-CORE', views.sync);

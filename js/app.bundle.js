@@ -369,6 +369,10 @@ const BED_TRANSITIONS = Object.freeze({
 
 const VALID_BED_STATUSES = new Set(Object.values(BedStatus));
 
+function getAllowedBedTransitions(currentStatus) {
+  return BED_TRANSITIONS[currentStatus] ? [...BED_TRANSITIONS[currentStatus]] : [];
+}
+
 /**
  * Validates a bed status transition under A1 Section 3.1.5.
  * Unchanged status is treated as a no-op (not an error, not a new transition).
@@ -421,6 +425,10 @@ const DISCHARGE_TRANSITIONS = Object.freeze({
 });
 
 const VALID_DISCHARGE_STATUSES = new Set(Object.values(DischargeStatus));
+
+function getAllowedDischargeTransitions(currentStatus) {
+  return DISCHARGE_TRANSITIONS[currentStatus] ? [...DISCHARGE_TRANSITIONS[currentStatus]] : [];
+}
 
 /**
  * Validates discharge status transition and UTC chronology under A1 Section 3.2.5.
@@ -1317,7 +1325,13 @@ class DischargeService {
         if (filter.period === 'next-6h') {
           if (refTime > now + 6 * 3600000 || refTime < now - 24 * 3600000) return false;
         } else if (filter.period === 'today') {
-          if (Math.abs(now - refTime) > 24 * 3600000) return false;
+          const ictOffsetMs = 7 * 3600000;
+          const nowIct = new Date(now + ictOffsetMs);
+          const startOfTodayIctMs = Date.UTC(nowIct.getUTCFullYear(), nowIct.getUTCMonth(), nowIct.getUTCDate()) - ictOffsetMs;
+          const endOfTodayIctMs = startOfTodayIctMs + 24 * 3600000;
+          if (refTime < startOfTodayIctMs || refTime >= endOfTodayIctMs) return false;
+        } else if (filter.period === 'last-24h') {
+          if (refTime < now - 24 * 3600000 || refTime > now) return false;
         } else if (filter.period === 'empty-window') {
           return false;
         }
@@ -1664,12 +1678,7 @@ class ReferenceAdminService {
     });
   }
 
-  deactivateReference(session, category, id) {
-    this.authGuard.requirePermission(session, 'admin:manage');
-    const existing = this.refRepo.findById(category, id);
-    if (!existing) throw new ValidationError(`Reference "${id}" not found.`, 'id');
-
-    // Dependency check (FR-43 / AC-43)
+  getDependencies(category, id) {
     const dependents = [];
     if (category === ReferenceCategory.WARD) {
       this.bedRepo.findAll().filter((b) => b.wardId === id).forEach((b) => dependents.push(`Bed ${b.bedId}`));
@@ -1684,6 +1693,16 @@ class ReferenceAdminService {
     } else if (category === ReferenceCategory.LOCATION) {
       this.equipRepo.findAll().filter((e) => e.locationId === id).forEach((e) => dependents.push(`Equipment ${e.equipmentId}`));
     }
+    return dependents;
+  }
+
+  deactivateReference(session, category, id) {
+    this.authGuard.requirePermission(session, 'admin:manage');
+    const existing = this.refRepo.findById(category, id);
+    if (!existing) throw new ValidationError(`Reference "${id}" not found.`, 'id');
+
+    // Dependency check (FR-43 / AC-43)
+    const dependents = this.getDependencies(category, id);
 
     if (dependents.length > 0) {
       const msg = `Cannot deactivate ${category} "${id}": active operational records depend on it (${dependents.join(', ')}).`;
@@ -1762,7 +1781,17 @@ class PowerBIAdapter {
     }
     if (metrics.includes('staffingTotal')) {
       const totalStaff = staffing.reduce((acc, s) => acc + s.availableCount, 0);
-      visuals.push({ id: 'staffingTotal', title: 'Recorded Available Staff', value: totalStaff, total: staffing.length, unit: 'staff across recorded slots', category: 'Staffing', updatedAtUtc: categoryUpdatedAt(delaySeconds), isStale });
+      visuals.push({
+        id: 'staffingTotal',
+        title: 'Recorded Available Staff',
+        value: totalStaff,
+        total: staffing.length,
+        unit: 'staff across recorded slots',
+        displayFormat: 'count-across-slots',
+        category: 'Staffing',
+        updatedAtUtc: categoryUpdatedAt(delaySeconds),
+        isStale,
+      });
     }
     if (metrics.includes('operationalEquip')) {
       const opAvail = equipment.filter((e) => e.condition === 'Operational' && e.availability === 'Available').length;
@@ -2304,6 +2333,7 @@ class BedController {
       editorField: null,
       conflictRecord: null,
       banner: null,
+      focusTarget: null,
     };
   }
 
@@ -2311,6 +2341,7 @@ class BedController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -2336,19 +2367,23 @@ class BedController {
       const bed = this.bedService.getBedById(this.getSession(), bedId);
       this.state.selectedBed = { ...bed };
       this.state.editorOpen = true;
+      this.state.focusTarget = 'editor';
     } catch (err) {
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const prevBedId = this.state.selectedBed ? this.state.selectedBed.bedId : null;
     this.state.editorOpen = false;
     this.state.selectedBed = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Bed status edit cancelled. Committed record and change history preserved.' };
+    this.state.focusTarget = prevBedId ? { type: 'row', bedId: prevBedId } : null;
     view.render(this.getViewModel());
   }
 
@@ -2372,6 +2407,7 @@ class BedController {
       const refreshed = this.bedService.queryBeds(this.getSession(), this.state.filter);
       this.state.items = refreshed.items;
       this.state.availableCount = refreshed.availableCount;
+      this.state.focusTarget = { type: 'row', bedId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
@@ -2379,6 +2415,7 @@ class BedController {
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }
@@ -2391,6 +2428,7 @@ class BedController {
       wards,
       categories: ['ICU', 'Trauma', 'Observation', 'General', 'Isolation'],
       canEdit: this.policy.hasCapability(session, 'bed:update'),
+      exposeInvalidTestOptions: Boolean(this.bedService.simConfig?.exposeInvalidTestOptions),
       session,
     };
   }
@@ -2415,10 +2453,13 @@ class DischargeController {
       items: [],
       inspectedStay: null,
       editorOpen: false,
+      editorDraft: null,
       editorError: null,
       editorField: null,
       conflictRecord: null,
       banner: null,
+      lastTrigger: null,
+      focusTarget: null,
     };
   }
 
@@ -2426,6 +2467,7 @@ class DischargeController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -2442,13 +2484,31 @@ class DischargeController {
 
   inspectStay(stayId, view) {
     this.state.banner = null;
+    this.state.editorError = null;
+    this.state.editorField = null;
+    this.state.editorDraft = null;
     try {
       this.state.inspectedStay = { ...this.dischargeService.getStayDetails(this.getSession(), stayId) };
       this.state.editorOpen = false;
+      this.state.lastTrigger = 'view';
+      this.state.focusTarget = 'detail';
     } catch (err) {
       this.state.inspectedStay = null;
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
+    view.render(this.getViewModel());
+  }
+
+  closeDetail(view) {
+    const stayId = this.state.inspectedStay ? this.state.inspectedStay.stayId : null;
+    this.state.inspectedStay = null;
+    this.state.editorOpen = false;
+    this.state.editorDraft = null;
+    this.state.editorError = null;
+    this.state.editorField = null;
+    this.state.conflictRecord = null;
+    this.state.focusTarget = stayId ? { type: 'viewBtn', stayId } : null;
     view.render(this.getViewModel());
   }
 
@@ -2456,22 +2516,31 @@ class DischargeController {
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
+    this.state.editorDraft = null;
     this.state.banner = null;
     try {
       this.state.inspectedStay = { ...this.dischargeService.getStayDetails(this.getSession(), stayId) };
       this.state.editorOpen = true;
+      this.state.lastTrigger = 'edit';
+      this.state.focusTarget = 'editor';
     } catch (err) {
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const stayId = this.state.inspectedStay ? this.state.inspectedStay.stayId : null;
+    const trigger = this.state.lastTrigger;
     this.state.editorOpen = false;
+    this.state.inspectedStay = null;
+    this.state.editorDraft = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Discharge update cancelled. Committed stay record and bed status preserved.' };
+    this.state.focusTarget = stayId ? { type: trigger === 'view' ? 'viewBtn' : 'editBtn', stayId } : null;
     view.render(this.getViewModel());
   }
 
@@ -2482,19 +2551,25 @@ class DischargeController {
     try {
       const res = this.dischargeService.updateDischarge(this.getSession(), stayId, payload, expectedVersion);
       this.state.editorOpen = false;
-      this.state.inspectedStay = { ...res.updated };
+      this.state.inspectedStay = null;
+      this.state.editorDraft = null;
       this.state.banner = {
         type: 'success',
         text: `Stay ${stayId} updated to "${res.updated.dischargeStatus}" (v${res.updated.version}). Linked bed ${res.updated.bedId} readiness was NOT automatically changed.`,
       };
       this.state.items = this.dischargeService.queryDischarges(this.getSession(), this.state.filter).items;
+      this.state.focusTarget = { type: 'editBtn', stayId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
         this.state.inspectedStay = { ...err.latestRecord };
+        this.state.editorDraft = null;
+      } else {
+        this.state.editorDraft = { ...payload };
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }
@@ -2529,10 +2604,12 @@ class StaffingController {
       error: null,
       rows: [],
       editingSlot: null,
+      draftCount: null,
       editorError: null,
       editorField: null,
       conflictRecord: null,
       banner: null,
+      focusTarget: null,
     };
   }
 
@@ -2540,6 +2617,7 @@ class StaffingController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -2558,20 +2636,27 @@ class StaffingController {
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
+    this.state.draftCount = null;
     this.state.banner = null;
     const match = this.state.rows.find(
       (r) => r.departmentId === departmentId && r.roleId === roleId && r.shiftId === shiftId
     );
     this.state.editingSlot = match ? { ...match } : { departmentId, roleId, shiftId, record: null };
+    this.state.focusTarget = 'editor';
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const slot = this.state.editingSlot;
     this.state.editingSlot = null;
+    this.state.draftCount = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Staffing count edit cancelled. Existing count and audit history preserved.' };
+    this.state.focusTarget = slot
+      ? { type: 'row', departmentId: slot.departmentId, roleId: slot.roleId, shiftId: slot.shiftId }
+      : null;
     view.render(this.getViewModel());
   }
 
@@ -2589,20 +2674,26 @@ class StaffingController {
         expectedVersion
       );
       this.state.editingSlot = null;
+      this.state.draftCount = null;
       this.state.banner = {
         type: 'success',
         text: `Staffing count for ${departmentId} / ${roleId} / ${shiftId} saved as ${res.updated.availableCount} (v${res.updated.version}).`,
       };
       this.state.rows = this.staffingService.queryStaffing(this.getSession(), this.state.filter).rows;
+      this.state.focusTarget = { type: 'row', departmentId, roleId, shiftId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
         if (this.state.editingSlot) {
           this.state.editingSlot.record = err.latestRecord ? { ...err.latestRecord } : null;
         }
+        this.state.draftCount = null;
+      } else {
+        this.state.draftCount = rawCount;
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }
@@ -2643,6 +2734,7 @@ class EquipmentController {
       editorField: null,
       conflictRecord: null,
       banner: null,
+      focusTarget: null,
     };
   }
 
@@ -2650,6 +2742,7 @@ class EquipmentController {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.error = null;
+    this.state.focusTarget = null;
     view.render(this.getViewModel());
 
     await this.simDelay();
@@ -2672,19 +2765,23 @@ class EquipmentController {
     try {
       this.state.selectedItem = { ...this.equipmentService.getEquipmentById(this.getSession(), equipmentId) };
       this.state.editorOpen = true;
+      this.state.focusTarget = 'editor';
     } catch (err) {
       this.state.banner = { type: 'error', text: err.message };
+      this.state.focusTarget = null;
     }
     view.render(this.getViewModel());
   }
 
   cancelEditor(view) {
+    const equipmentId = this.state.selectedItem ? this.state.selectedItem.equipmentId : null;
     this.state.editorOpen = false;
     this.state.selectedItem = null;
     this.state.editorError = null;
     this.state.editorField = null;
     this.state.conflictRecord = null;
     this.state.banner = { type: 'info', text: 'Equipment update cancelled. Committed state and change history preserved.' };
+    this.state.focusTarget = equipmentId ? { type: 'row', equipmentId } : null;
     view.render(this.getViewModel());
   }
 
@@ -2701,6 +2798,7 @@ class EquipmentController {
         text: `Equipment ${equipmentId} updated: ${res.updated.condition} / ${res.updated.availability} at ${res.updated.locationId} (v${res.updated.version}).`,
       };
       this.state.items = this.equipmentService.queryEquipment(this.getSession(), this.state.filter).items;
+      this.state.focusTarget = { type: 'row', equipmentId };
     } catch (err) {
       if (err instanceof ConcurrencyError) {
         this.state.conflictRecord = err.latestRecord;
@@ -2708,6 +2806,7 @@ class EquipmentController {
       }
       this.state.editorError = err.message;
       this.state.editorField = err.field || null;
+      this.state.focusTarget = 'editorError';
     }
     view.render(this.getViewModel());
   }
@@ -2719,6 +2818,7 @@ class EquipmentController {
       types: this.refRepo.findByCategory('EquipmentType').filter((t) => t.active),
       locations: this.refRepo.findByCategory('Location').filter((l) => l.active),
       canEdit: this.policy.hasCapability(session, 'equipment:update'),
+      exposeInvalidTestOptions: Boolean(this.equipmentService.simConfig?.exposeInvalidTestOptions),
       session,
     };
   }
@@ -2749,30 +2849,47 @@ class ReportingController {
       personalViewsEnabled: true,
       savedView: null,
       capabilities: null,
+      focusTarget: null,
     };
   }
 
-  async loadDashboard(filter = this.state.filter, view) {
+  async loadDashboard(filter = this.state.filter, view, focusHint = null) {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.dashboardError = null;
+    this.state.selectedVisualDetail = null;
+    this.state.focusTarget = null;
     view.render(this.getDashboardViewModel());
 
     await this.simDelay();
     try {
       this.state.dashboardResult = this.reportingService.getOperationalDashboard(this.getSession(), this.state.filter);
       this.state.loading = false;
+      this.state.focusTarget = focusHint === 'retry' || focusHint === 'dept' ? 'dept' : null;
     } catch (err) {
       this.state.loading = false;
       this.state.dashboardError = err.message;
       this.state.dashboardResult = null;
+      this.state.focusTarget = focusHint === 'retry' ? 'retry' : null;
     }
     view.render(this.getDashboardViewModel());
   }
 
   selectVisual(visualId, view) {
     if (!this.state.dashboardResult) return;
+    if (this.state.selectedVisualDetail && this.state.selectedVisualDetail.id === visualId) {
+      this.closeVisual(view);
+      return;
+    }
     this.state.selectedVisualDetail = this.state.dashboardResult.visuals.find((v) => v.id === visualId) || null;
+    this.state.focusTarget = this.state.selectedVisualDetail ? { type: 'detail-close', visId: visualId } : null;
+    view.render(this.getDashboardViewModel());
+  }
+
+  closeVisual(view) {
+    const prevId = this.state.selectedVisualDetail?.id || null;
+    this.state.selectedVisualDetail = null;
+    this.state.focusTarget = prevId ? { type: 'inspect', visId: prevId } : null;
     view.render(this.getDashboardViewModel());
   }
 
@@ -2786,6 +2903,7 @@ class ReportingController {
     this.state.customiseField = null;
     this.state.customiseBanner = null;
     this.state.previewResult = null;
+    this.state.focusTarget = null;
     const base = opts.savedView
       ? structuredClone(opts.savedView.config)
       : {
@@ -2798,25 +2916,32 @@ class ReportingController {
     view.render(this.getCustomiseViewModel());
   }
 
-  previewReport(configInput, view) {
+  previewReport(configInput, view, interactive = false) {
     this.state.customiseDraft = { ...configInput };
     this.state.customiseError = null;
     this.state.customiseField = null;
     this.state.customiseBanner = null;
+    this.state.focusTarget = null;
     try {
       const res = this.reportingService.previewCustomReport(this.getSession(), configInput);
       this.state.previewResult = res.preview;
+      if (interactive) {
+        this.state.focusTarget = 'preview';
+      }
     } catch (err) {
       this.state.previewResult = null;
       this.state.customiseError = err.message;
       this.state.customiseField = err.field || null;
+      this.state.focusTarget = 'error-field';
     }
     view.render(this.getCustomiseViewModel());
   }
 
   savePersonalView(configInput, viewName, view) {
+    this.state.customiseDraft = { ...configInput };
     this.state.customiseError = null;
     this.state.customiseField = null;
+    this.state.focusTarget = null;
     try {
       const res = this.reportingService.savePersonalView(this.getSession(), configInput, viewName);
       this.state.savedView = res.savedView;
@@ -2824,9 +2949,11 @@ class ReportingController {
         type: 'success',
         text: `Personal view "${res.savedView.name}" saved (v${res.savedView.version}). Reopening restores this configuration.`,
       };
+      this.state.focusTarget = 'banner';
     } catch (err) {
       this.state.customiseError = err.message;
       this.state.customiseField = err.field || null;
+      this.state.focusTarget = 'error-field';
     }
     view.render(this.getCustomiseViewModel());
   }
@@ -2837,7 +2964,14 @@ class ReportingController {
       type: 'info',
       text: 'Customisation edits discarded. Any previously saved personal view remains unchanged.',
     };
+    this.state.focusTarget = 'banner';
     view.render(this.getCustomiseViewModel());
+  }
+
+  consumeFocusTarget() {
+    const ft = this.state.focusTarget;
+    this.state.focusTarget = null;
+    return ft;
   }
 
   getDashboardViewModel() {
@@ -2852,9 +2986,15 @@ class ReportingController {
   getCustomiseViewModel() {
     const session = this.getSession();
     const opts = this.reportingService.getCustomiseOptions(session);
+    const deptById = new Map(this.refRepo.findByCategory('Department').map((d) => [d.id, d.name]));
+    const departmentItems = opts.capabilities.departments.map((id) => ({
+      id,
+      name: deptById.get(id) || id,
+    }));
     return {
       ...this.state,
       capabilities: opts.capabilities,
+      departmentItems,
       personalViewsEnabled: opts.personalViewsEnabled,
       savedView: opts.savedView,
       session,
@@ -2884,19 +3024,25 @@ class AdminController {
       formField: null,
       banner: null,
       accessError: null,
+      focusTarget: null,
     };
     this.syncState = {
       overview: null,
       lastRun: null,
       banner: null,
       accessError: null,
+      focusTarget: null,
     };
   }
 
-  loadReferences(category = this.refState.category, view) {
+  loadReferences(category = this.refState.category, view, focusTab = false) {
     this.refState.category = category;
     this.refState.accessError = null;
+    this.refState.formMode = null;
+    this.refState.selectedId = null;
     this.refState.formError = null;
+    this.refState.formField = null;
+    this.refState.focusTarget = focusTab ? { type: 'tab', category } : null;
     try {
       this.refState.items = this.refAdminService.listByCategory(this.getSession(), category);
     } catch (err) {
@@ -2912,19 +3058,25 @@ class AdminController {
     this.refState.formError = null;
     this.refState.formField = null;
     this.refState.banner = null;
+    this.refState.focusTarget = { type: mode === 'create' ? 'ref-id' : 'ref-name', id };
     view.render(this.getRefViewModel());
   }
 
   cancelRefForm(view) {
+    const prevMode = this.refState.formMode;
+    const prevId = this.refState.selectedId;
     this.refState.formMode = null;
     this.refState.formError = null;
+    this.refState.formField = null;
     this.refState.banner = { type: 'info', text: 'Reference edit cancelled. Existing knowledge-level data preserved.' };
+    this.refState.focusTarget = prevMode === 'edit' && prevId ? { type: 'edit-btn', id: prevId } : { type: 'add-btn' };
     view.render(this.getRefViewModel());
   }
 
   saveReference(dto, view) {
     this.refState.formError = null;
     this.refState.formField = null;
+    this.refState.focusTarget = null;
     try {
       const res = this.refAdminService.upsertReference(this.getSession(), this.refState.category, {
         ...dto,
@@ -2937,9 +3089,11 @@ class AdminController {
         type: 'success',
         text: `${this.refState.category} "${res.updated.id}" saved (v${res.updated.version}) with audit entry.`,
       };
+      this.refState.focusTarget = { type: 'saved', id: res.updated.id };
     } catch (err) {
       this.refState.formError = err.message;
       this.refState.formField = err.field || null;
+      this.refState.focusTarget = { type: 'form-error', field: err.field || 'id' };
     }
     view.render(this.getRefViewModel());
   }
@@ -2947,6 +3101,7 @@ class AdminController {
   deactivateReference(id, view) {
     this.refState.formError = null;
     this.refState.banner = null;
+    this.refState.focusTarget = null;
     try {
       const res = this.refAdminService.deactivateReference(this.getSession(), this.refState.category, id);
       this.refState.items = this.refAdminService.listByCategory(this.getSession(), this.refState.category);
@@ -2954,14 +3109,17 @@ class AdminController {
         type: 'success',
         text: `${this.refState.category} "${res.updated.id}" deactivated and recorded in audit trail.`,
       };
+      this.refState.focusTarget = { type: 'banner' };
     } catch (err) {
       this.refState.banner = { type: 'error', text: err.message };
+      this.refState.focusTarget = { type: 'banner' };
     }
     view.render(this.getRefViewModel());
   }
 
   loadSync(view) {
     this.syncState.accessError = null;
+    this.syncState.focusTarget = null;
     try {
       this.syncState.overview = this.syncService.getOverview(this.getSession());
     } catch (err) {
@@ -2973,6 +3131,7 @@ class AdminController {
 
   startSync(connectionId, view) {
     this.syncState.banner = null;
+    this.syncState.focusTarget = null;
     try {
       const result = this.syncService.executeSync(this.getSession(), connectionId);
       this.syncState.lastRun = result.summary;
@@ -2985,20 +3144,42 @@ class AdminController {
       } else {
         this.syncState.banner = {
           type: 'success',
-          text: `Sync ${result.summary.runId} completed. Accepted: ${result.summary.acceptedCount}, Skipped: ${result.summary.duplicateCount}, Rejected: ${result.summary.rejectedCount}, Conflicts: ${result.summary.conflictCount}.`,
+          text: `Sync ${result.summary.runId} completed. Accepted: ${result.summary.acceptedCount}, Skipped (duplicate): ${result.summary.duplicateCount}, Rejected: ${result.summary.rejectedCount}, Conflicts: ${result.summary.conflictCount}, Failed: ${result.summary.failedCount}.`,
         };
       }
+      this.syncState.focusTarget = 'banner';
     } catch (err) {
       this.syncState.banner = { type: 'error', text: err.message };
+      this.syncState.focusTarget = 'banner';
     }
     view.render(this.getSyncViewModel());
   }
 
+  consumeRefFocusTarget() {
+    const ft = this.refState.focusTarget;
+    this.refState.focusTarget = null;
+    return ft;
+  }
+
+  consumeSyncFocusTarget() {
+    const ft = this.syncState.focusTarget;
+    this.syncState.focusTarget = null;
+    return ft;
+  }
+
   getRefViewModel() {
     const selectedItem = this.refState.items.find((i) => i.id === this.refState.selectedId) || null;
+    const dependenciesById = {};
+    for (const item of this.refState.items) {
+      dependenciesById[item.id] =
+        typeof this.refAdminService.getDependencies === 'function'
+          ? this.refAdminService.getDependencies(this.refState.category, item.id)
+          : [];
+    }
     return {
       ...this.refState,
       selectedItem,
+      dependenciesById,
       categories: Object.values(ReferenceCategory),
       session: this.getSession(),
     };
@@ -3017,7 +3198,7 @@ class AdminController {
   // === view/uiHelpers.js ===
 /**
  * Shared accessible UI rendering helpers (formatting UTC to hospital local time UTC+07:00,
- * semantic status badges with text + symbol, and safe HTML escaping).
+ * semantic status badges with text + symbol, focus management, and safe HTML escaping).
  */
 
 function escapeHtml(str) {
@@ -3028,13 +3209,9 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-/**
- * Formats UTC ISO-8601 string into Hospital Local Time (Asia/Ho_Chi_Minh, UTC+07:00).
- */
-function formatHospitalTime(utcIso) {
-  if (!utcIso) return 'Unknown update time';
+function formatIctParts(utcIso) {
   const d = new Date(utcIso);
-  if (Number.isNaN(d.getTime())) return 'Invalid timestamp';
+  if (Number.isNaN(d.getTime())) return null;
   try {
     return new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Asia/Ho_Chi_Minh',
@@ -3044,10 +3221,31 @@ function formatHospitalTime(utcIso) {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    }).format(d) + ' ICT (UTC+7)';
+    }).format(d);
   } catch {
     return d.toISOString();
   }
+}
+
+/**
+ * Formats UTC ISO-8601 string into Hospital Local Time (Asia/Ho_Chi_Minh, UTC+07:00).
+ */
+function formatHospitalTime(utcIso) {
+  if (!utcIso) return 'Unknown update time';
+  const formatted = formatIctParts(utcIso);
+  if (!formatted) return 'Invalid timestamp';
+  return `${formatted} ICT (UTC+7)`;
+}
+
+/**
+ * Formats UTC ISO-8601 string into short Hospital Local Time (DD MMM YYYY, HH:MM)
+ * without repeating the ICT (UTC+7) suffix on every row.
+ */
+function formatShortHospitalTime(utcIso) {
+  if (!utcIso) return 'Unknown update time';
+  const formatted = formatIctParts(utcIso);
+  if (!formatted) return 'Invalid timestamp';
+  return formatted;
 }
 
 function toLocalDateTimeInputValue(utcIso) {
@@ -3068,7 +3266,7 @@ function localInputToUtcIso(localVal) {
   return d.toISOString();
 }
 
-function renderStatusBadge(status) {
+function renderStatusBadge(status, extraClass = '') {
   const map = {
     'Ready': { cls: 'badge-ready', icon: '●' },
     'Available': { cls: 'badge-ready', icon: '●' },
@@ -3085,15 +3283,23 @@ function renderStatusBadge(status) {
     'Cancelled': { cls: 'badge-neutral', icon: '-' },
     'Discharged': { cls: 'badge-neutral', icon: '✓' },
     'Unknown': { cls: 'badge-unknown', icon: '?' },
+    'Not recorded': { cls: 'badge-unknown', icon: '?' },
   };
   const cfg = map[status] || { cls: 'badge-neutral', icon: '•' };
-  return `<span class="badge ${cfg.cls}"><span aria-hidden="true">${cfg.icon}</span> ${escapeHtml(status)}</span>`;
+  const clsAttr = extraClass ? `${cfg.cls} ${extraClass}` : cfg.cls;
+  return `<span class="badge ${clsAttr}"><span class="badge-icon" aria-hidden="true">${cfg.icon}</span><span>${escapeHtml(status)}</span></span>`;
 }
 
 function renderBanner(banner) {
   if (!banner) return '';
   const role = banner.type === 'error' ? 'alert' : 'status';
   return `<div class="alert alert-${escapeHtml(banner.type)}" role="${role}">${escapeHtml(banner.text)}</div>`;
+}
+
+function focusAndReveal(el) {
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView?.({ block: 'nearest' });
 }
 
   // === view/bedView.js ===
@@ -3115,7 +3321,7 @@ class BedView {
         <div class="panel-header">
           <div>
             <h2 id="f01-heading">F01: Bed Availability (UC-01 / UC-02)</h2>
-            <p class="subtitle">Permitted wards: <strong>${escapeHtml(scopeText)}</strong> · Only <strong>Ready</strong> beds count as available · <em>${escapeHtml(vm.freshnessThresholdNote)}</em></p>
+            <p class="subtitle">Permitted wards: <strong>${escapeHtml(scopeText)}</strong> · Only <strong>Ready</strong> beds count as available · All times ICT (UTC+7) · <em>${escapeHtml(vm.freshnessThresholdNote)}</em></p>
           </div>
           <div class="metric-pill" aria-label="Available Ready beds count">
             Available (Ready): <strong>${vm.availableCount}</strong>
@@ -3144,12 +3350,14 @@ class BedView {
           </div>
         </form>
 
+        ${!vm.canEdit ? '<div class="readonly-notice" role="note">To update bed status, switch to Authorised ward staff or Hospital Administrator.</div>' : ''}
+
         ${this._renderBody(vm)}
-        ${vm.editorOpen && vm.selectedBed ? this._renderEditor(vm) : ''}
       </section>
     `;
 
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
   _renderBody(vm) {
@@ -3168,9 +3376,12 @@ class BedView {
       return `
         <div class="state-box" role="status">
           <p><strong>No matching beds found</strong> for the selected ward and category filters (not zero capacity).</p>
+          <button type="button" id="bed-clear-filters" class="btn btn-secondary">Clear filters</button>
         </div>
       `;
     }
+
+    const activeEditId = vm.editorOpen && vm.selectedBed ? vm.selectedBed.bedId : null;
 
     return `
       <div class="table-wrap" role="region" aria-label="Bed availability list" tabindex="0">
@@ -3181,35 +3392,45 @@ class BedView {
               <th>Ward</th>
               <th>Category</th>
               <th>Status</th>
-              <th>Last Updated / Freshness</th>
+              <th>Last Updated (ICT) / Freshness</th>
               <th>Version</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             ${vm.items.map((b) => {
-              const freshnessBadge = b.freshnessState === 'stale'
-                ? '<span class="badge badge-warning">▲ Stale data</span>'
-                : b.freshnessState === 'unknown'
-                  ? '<span class="badge badge-unknown">? Freshness unknown</span>'
-                  : '';
+              const isUnknown = b.freshnessState === 'unknown' || !b.updatedAtUtc;
+              const freshnessHtml = isUnknown
+                ? '<span class="badge badge-unknown"><span class="badge-icon" aria-hidden="true">?</span><span>Unknown update time</span></span>'
+                : b.freshnessState === 'stale'
+                  ? `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div><div><span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">▲</span><span>Stale data</span></span></div>`
+                  : `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div>`;
+
+              const inlineRow = activeEditId === b.bedId
+                ? `
+                  <tr class="inline-panel-row" data-inline-for="${escapeHtml(b.bedId)}">
+                    <td colspan="7" class="inline-panel-cell">
+                      <div class="inline-panel">${this._renderEditor(vm)}</div>
+                    </td>
+                  </tr>
+                `
+                : '';
+
               return `
                 <tr>
                   <td><strong>${escapeHtml(b.bedId)}</strong></td>
                   <td>${escapeHtml(b.wardId)}</td>
                   <td>${escapeHtml(b.category)}</td>
                   <td>${renderStatusBadge(b.status)}</td>
-                  <td>
-                    <div>${escapeHtml(formatHospitalTime(b.updatedAtUtc))}</div>
-                    ${freshnessBadge ? `<div>${freshnessBadge}</div>` : ''}
-                  </td>
+                  <td>${freshnessHtml}</td>
                   <td>v${b.version}</td>
                   <td>
-                    <button type="button" class="btn btn-sm btn-secondary bed-edit-btn" data-bed-id="${escapeHtml(b.bedId)}">
+                    <button type="button" class="btn btn-sm btn-secondary bed-edit-btn" data-bed-id="${escapeHtml(b.bedId)}" aria-expanded="${activeEditId === b.bedId}">
                       ${vm.canEdit ? 'Update status' : 'Attempt update (RBAC check)'}
                     </button>
                   </td>
                 </tr>
+                ${inlineRow}
               `;
             }).join('')}
           </tbody>
@@ -3220,6 +3441,13 @@ class BedView {
 
   _renderEditor(vm) {
     const b = vm.selectedBed;
+    const allowedNext = getAllowedBedTransitions(b.status);
+    const statusChoices = vm.exposeInvalidTestOptions
+      ? Object.values(BedStatus)
+      : Array.from(new Set([b.status, ...allowedNext]));
+    const statusInvalid = Boolean(vm.editorError && vm.editorField === 'status');
+    const evidenceInvalid = Boolean(vm.editorError && vm.editorField === 'evidenceNote');
+
     return `
       <div class="editor-card" role="region" aria-labelledby="bed-editor-heading">
         <div class="editor-header">
@@ -3233,15 +3461,15 @@ class BedView {
           <input type="hidden" name="expectedVersion" value="${b.version}">
           <div class="field">
             <label for="bed-next-status">Proposed status</label>
-            <select id="bed-next-status" name="status">
+            <select id="bed-next-status" name="status"${statusInvalid ? ' aria-invalid="true"' : ''}>
               <option value="">-- Select status --</option>
-              ${Object.values(BedStatus).map((s) => `<option value="${escapeHtml(s)}"${b.status === s ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-              <option value="RESERVED">RESERVED (Invalid test code)</option>
+              ${statusChoices.map((s) => `<option value="${escapeHtml(s)}"${b.status === s ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+              ${vm.exposeInvalidTestOptions ? '<option value="RESERVED">RESERVED (Invalid test code)</option>' : ''}
             </select>
           </div>
           <div class="field">
             <label for="bed-evidence">Operational evidence / reason</label>
-            <input id="bed-evidence" name="evidenceNote" type="text" value="${escapeHtml(b.evidenceNote)}" placeholder="e.g., Cleaning sign-off, Linked admission, Repair clearance">
+            <input id="bed-evidence" name="evidenceNote" type="text" value="${escapeHtml(b.evidenceNote)}"${evidenceInvalid ? ' aria-invalid="true"' : ''} placeholder="e.g., Cleaning sign-off, Linked admission, Repair clearance">
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save bed status</button>
@@ -3260,6 +3488,10 @@ class BedView {
         const fd = new FormData(filterForm);
         this.controller.loadBeds({ wardId: fd.get('wardId'), category: fd.get('category') }, this);
       });
+    }
+    const clearBtn = this.rootEl.querySelector('#bed-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadBeds({ wardId: 'ALL', category: 'ALL' }, this));
     }
     const retryBtn = this.rootEl.querySelector('#bed-retry-btn');
     if (retryBtn) {
@@ -3286,6 +3518,29 @@ class BedView {
     if (cancelBtn) {
       cancelBtn.addEventListener('click', () => this.controller.cancelEditor(this));
     }
+    if (editorForm) {
+      editorForm.closest('.inline-panel')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.controller.cancelEditor(this);
+        }
+      });
+    }
+  }
+
+  _applyFocus(vm) {
+    const target = vm.focusTarget;
+    if (!target) return;
+    this.controller.state.focusTarget = null;
+    if (target === 'editor') {
+      focusAndReveal(this.rootEl.querySelector('#bed-next-status'));
+    } else if (target === 'editorError') {
+      const sel = vm.editorField === 'evidenceNote' ? '#bed-evidence' : '#bed-next-status';
+      focusAndReveal(this.rootEl.querySelector(sel));
+    } else if (target.type === 'row' && target.bedId) {
+      const btn = Array.from(this.rootEl.querySelectorAll('.bed-edit-btn')).find((b) => b.dataset.bedId === target.bedId);
+      focusAndReveal(btn);
+    }
   }
 }
 
@@ -3306,7 +3561,7 @@ class DischargeView {
         <div class="panel-header">
           <div>
             <h2 id="f02-heading">F02: Discharge Information (UC-03 / UC-04)</h2>
-            <p class="subtitle">Minimal stay coordination record (not an EHR) · Times stored in UTC and displayed in Hospital Local Time (UTC+07:00) · Completing discharge does <strong>not</strong> make the linked bed Ready.</p>
+            <p class="subtitle">Minimal stay coordination record (not an EHR) · All times ICT (UTC+7) · Completing discharge does <strong>not</strong> make the linked bed Ready.</p>
           </div>
         </div>
 
@@ -3324,7 +3579,8 @@ class DischargeView {
             <label for="dis-period-filter">Reporting period</label>
             <select id="dis-period-filter" name="period">
               <option value="ALL"${vm.filter.period === 'ALL' ? ' selected' : ''}>All periods</option>
-              <option value="today"${vm.filter.period === 'today' ? ' selected' : ''}>Last 24h / Today</option>
+              <option value="today"${vm.filter.period === 'today' ? ' selected' : ''}>Today (since 00:00 ICT)</option>
+              <option value="last-24h"${vm.filter.period === 'last-24h' ? ' selected' : ''}>Last 24 hours</option>
               <option value="next-6h"${vm.filter.period === 'next-6h' ? ' selected' : ''}>Next 6 hours</option>
               <option value="empty-window"${vm.filter.period === 'empty-window' ? ' selected' : ''}>Empty period (test no matches)</option>
             </select>
@@ -3335,11 +3591,10 @@ class DischargeView {
         </form>
 
         ${this._renderBody(vm)}
-        ${vm.inspectedStay && !vm.editorOpen ? this._renderDetail(vm) : ''}
-        ${vm.inspectedStay && vm.editorOpen ? this._renderEditor(vm) : ''}
       </section>
     `;
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
   _renderBody(vm) {
@@ -3353,8 +3608,16 @@ class DischargeView {
       `;
     }
     if (!vm.items || vm.items.length === 0) {
-      return `<div class="state-box" role="status"><p><strong>No matching discharge records</strong> for the selected ward and period (no false zero-discharge count).</p></div>`;
+      return `
+        <div class="state-box" role="status">
+          <p><strong>No matching discharge records</strong> for the selected ward and period (no false zero-discharge count).</p>
+          <button type="button" id="dis-clear-filters" class="btn btn-secondary">Clear filters</button>
+        </div>
+      `;
     }
+
+    const activeStayId = vm.inspectedStay ? vm.inspectedStay.stayId : null;
+
     return `
       <div class="table-wrap" role="region" aria-label="Discharge records" tabindex="0">
         <table class="data-table">
@@ -3363,27 +3626,43 @@ class DischargeView {
               <th>Stay ID</th>
               <th>Ward / Bed</th>
               <th>Status</th>
-              <th>Admission (Read-Only)</th>
-              <th>Planned Discharge</th>
-              <th>Actual Departure</th>
+              <th>Admission (Read-Only, ICT)</th>
+              <th>Planned Discharge (ICT)</th>
+              <th>Actual Departure (ICT)</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            ${vm.items.map((s) => `
-              <tr>
-                <td><strong>${escapeHtml(s.stayId)}</strong></td>
-                <td>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</td>
-                <td>${renderStatusBadge(s.dischargeStatus)}</td>
-                <td>${escapeHtml(formatHospitalTime(s.admissionAtUtc))}</td>
-                <td>${s.plannedAtUtc ? escapeHtml(formatHospitalTime(s.plannedAtUtc)) : '-'}</td>
-                <td>${s.actualAtUtc ? escapeHtml(formatHospitalTime(s.actualAtUtc)) : '-'}</td>
-                <td class="btn-group">
-                  <button type="button" class="btn btn-sm btn-ghost dis-view-btn" data-stay-id="${escapeHtml(s.stayId)}">Details</button>
-                  <button type="button" class="btn btn-sm btn-secondary dis-edit-btn" data-stay-id="${escapeHtml(s.stayId)}">${vm.canEdit ? 'Edit' : 'Attempt edit'}</button>
-                </td>
-              </tr>
-            `).join('')}
+            ${vm.items.map((s) => {
+              const isOpen = activeStayId === s.stayId;
+              const inlineRow = isOpen
+                ? `
+                  <tr class="inline-panel-row" data-inline-for="${escapeHtml(s.stayId)}">
+                    <td colspan="7" class="inline-panel-cell">
+                      <div class="inline-panel">
+                        ${vm.editorOpen ? this._renderEditor(vm) : this._renderDetail(vm)}
+                      </div>
+                    </td>
+                  </tr>
+                `
+                : '';
+
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(s.stayId)}</strong></td>
+                  <td>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</td>
+                  <td>${renderStatusBadge(s.dischargeStatus)}</td>
+                  <td>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</td>
+                  <td>${s.plannedAtUtc ? escapeHtml(formatShortHospitalTime(s.plannedAtUtc)) : '-'}</td>
+                  <td>${s.actualAtUtc ? escapeHtml(formatShortHospitalTime(s.actualAtUtc)) : '-'}</td>
+                  <td class="btn-group">
+                    <button type="button" class="btn btn-sm btn-ghost dis-view-btn" data-stay-id="${escapeHtml(s.stayId)}" aria-expanded="${isOpen && !vm.editorOpen}">Details</button>
+                    <button type="button" class="btn btn-sm btn-secondary dis-edit-btn" data-stay-id="${escapeHtml(s.stayId)}" aria-expanded="${isOpen && vm.editorOpen}">${vm.canEdit ? 'Edit' : 'Attempt edit'}</button>
+                  </td>
+                </tr>
+                ${inlineRow}
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -3394,14 +3673,20 @@ class DischargeView {
     const s = vm.inspectedStay;
     return `
       <div class="detail-card" role="region" aria-labelledby="stay-detail-heading">
-        <h3 id="stay-detail-heading">Stay Details - ${escapeHtml(s.stayId)}</h3>
+        <div class="editor-header">
+          <h3 id="stay-detail-heading" tabindex="-1">Stay Details - ${escapeHtml(s.stayId)}</h3>
+          <div class="btn-group">
+            ${vm.canEdit ? `<button type="button" id="dis-detail-edit-btn" class="btn btn-sm btn-primary">Edit stay</button>` : ''}
+            <button type="button" id="dis-detail-close-btn" class="btn btn-sm btn-ghost">Close</button>
+          </div>
+        </div>
         <dl class="kv-grid">
           <div><dt>Ward &amp; Linked Bed</dt><dd>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</dd></div>
           <div><dt>Discharge Status</dt><dd>${renderStatusBadge(s.dischargeStatus)}</dd></div>
-          <div><dt>Admission Time (ADT read-only)</dt><dd>${escapeHtml(formatHospitalTime(s.admissionAtUtc))}</dd></div>
-          <div><dt>Planned Discharge</dt><dd>${s.plannedAtUtc ? escapeHtml(formatHospitalTime(s.plannedAtUtc)) : 'Not set'}</dd></div>
-          <div><dt>Actual Departure</dt><dd>${s.actualAtUtc ? escapeHtml(formatHospitalTime(s.actualAtUtc)) : 'Not departed'}</dd></div>
-          <div><dt>Version / Last Updated</dt><dd>v${s.version} · ${escapeHtml(formatHospitalTime(s.updatedAtUtc))} by ${escapeHtml(s.updatedBy)}</dd></div>
+          <div><dt>Admission Time (ADT read-only, ICT)</dt><dd>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</dd></div>
+          <div><dt>Planned Discharge (ICT)</dt><dd>${s.plannedAtUtc ? escapeHtml(formatShortHospitalTime(s.plannedAtUtc)) : 'Not set'}</dd></div>
+          <div><dt>Actual Departure (ICT)</dt><dd>${s.actualAtUtc ? escapeHtml(formatShortHospitalTime(s.actualAtUtc)) : 'Not departed'}</dd></div>
+          <div><dt>Version / Last Updated (ICT)</dt><dd>v${s.version} · ${escapeHtml(formatShortHospitalTime(s.updatedAtUtc))} by ${escapeHtml(s.updatedBy)}</dd></div>
         </dl>
       </div>
     `;
@@ -3409,34 +3694,47 @@ class DischargeView {
 
   _renderEditor(vm) {
     const s = vm.inspectedStay;
+    const draft = vm.editorDraft;
+    const selectedStatus = draft ? draft.nextStatus : s.dischargeStatus;
+    const plannedVal = draft ? toLocalDateTimeInputValue(draft.plannedAtUtc) : toLocalDateTimeInputValue(s.plannedAtUtc);
+    const actualVal = draft ? toLocalDateTimeInputValue(draft.actualAtUtc) : toLocalDateTimeInputValue(s.actualAtUtc);
+    const cancelVal = draft ? (draft.cancelReason || '') : (s.cancelReason || '');
+    const showActual = selectedStatus === DischargeStatus.DISCHARGED;
+    const showCancel = selectedStatus === DischargeStatus.CANCELLED;
+
+    const invStatus = Boolean(vm.editorError && vm.editorField === 'dischargeStatus');
+    const invPlanned = Boolean(vm.editorError && vm.editorField === 'plannedAt');
+    const invActual = Boolean(vm.editorError && vm.editorField === 'actualAt');
+    const invCancel = Boolean(vm.editorError && vm.editorField === 'cancelReason');
+
     return `
       <div class="editor-card" role="region" aria-labelledby="dis-editor-heading">
         <div class="editor-header">
           <h3 id="dis-editor-heading">UC-04: Update Discharge - ${escapeHtml(s.stayId)} (${escapeHtml(s.wardId)})</h3>
           <span class="meta-chip">Current: ${escapeHtml(s.dischargeStatus)} · v${s.version}</span>
         </div>
-        <p class="helper-text">Read-only Admission: <strong>${escapeHtml(formatHospitalTime(s.admissionAtUtc))}</strong>. Overdue planned times remain valid; actual departure requires Discharged status and must be between admission and current time.</p>
+        <p class="helper-text">Read-only Admission: <strong>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</strong> (ICT). Overdue planned times remain valid; actual departure requires Discharged status and must be between admission and current time.</p>
         ${vm.editorError ? `<div class="alert alert-error" role="alert"><strong>Update rejected${vm.editorField ? ` (${escapeHtml(vm.editorField)})` : ''}:</strong> ${escapeHtml(vm.editorError)}</div>` : ''}
         ${vm.conflictRecord ? `<div class="alert alert-warning" role="status">Latest committed stay loaded: <strong>${escapeHtml(vm.conflictRecord.dischargeStatus)}</strong> (v${vm.conflictRecord.version}). Review before resubmitting.</div>` : ''}
         <form id="discharge-editor-form" class="form-grid">
           <input type="hidden" name="expectedVersion" value="${s.version}">
           <div class="field">
             <label for="dis-next-status">Discharge status</label>
-            <select id="dis-next-status" name="nextStatus">
-              ${Object.values(DischargeStatus).map((st) => `<option value="${escapeHtml(st)}"${s.dischargeStatus === st ? ' selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+            <select id="dis-next-status" name="nextStatus"${invStatus ? ' aria-invalid="true"' : ''}>
+              ${Object.values(DischargeStatus).map((st) => `<option value="${escapeHtml(st)}"${selectedStatus === st ? ' selected' : ''}>${escapeHtml(st)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label for="dis-planned-at">Planned discharge (Local ICT)</label>
-            <input id="dis-planned-at" name="plannedAtLocal" type="datetime-local" value="${escapeHtml(toLocalDateTimeInputValue(s.plannedAtUtc))}">
+            <input id="dis-planned-at" name="plannedAtLocal" type="datetime-local" value="${escapeHtml(plannedVal)}"${invPlanned ? ' aria-invalid="true"' : ''}>
           </div>
-          <div class="field">
+          <div id="dis-actual-at-group" class="field${showActual ? '' : ' hidden'}">
             <label for="dis-actual-at">Actual departure (Required if Discharged)</label>
-            <input id="dis-actual-at" name="actualAtLocal" type="datetime-local" value="${escapeHtml(toLocalDateTimeInputValue(s.actualAtUtc))}">
+            <input id="dis-actual-at" name="actualAtLocal" type="datetime-local" value="${escapeHtml(actualVal)}"${invActual ? ' aria-invalid="true"' : ''}>
           </div>
-          <div class="field">
+          <div id="dis-cancel-reason-group" class="field${showCancel ? '' : ' hidden'}">
             <label for="dis-cancel-reason">Cancellation reason (Required if Cancelled)</label>
-            <input id="dis-cancel-reason" name="cancelReason" type="text" value="${escapeHtml(s.cancelReason)}" placeholder="Reason if cancelling discharge">
+            <input id="dis-cancel-reason" name="cancelReason" type="text" value="${escapeHtml(cancelVal)}"${invCancel ? ' aria-invalid="true"' : ''} placeholder="Reason if cancelling discharge">
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save discharge update</button>
@@ -3456,6 +3754,10 @@ class DischargeView {
         this.controller.loadDischarges({ wardId: fd.get('wardId'), period: fd.get('period') }, this);
       });
     }
+    const clearBtn = this.rootEl.querySelector('#dis-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadDischarges({ wardId: 'ALL', period: 'ALL' }, this));
+    }
     const retry = this.rootEl.querySelector('#dis-retry-btn');
     if (retry) retry.addEventListener('click', () => this.controller.loadDischarges(vm.filter, this));
     this.rootEl.querySelectorAll('.dis-view-btn').forEach((b) => {
@@ -3464,18 +3766,47 @@ class DischargeView {
     this.rootEl.querySelectorAll('.dis-edit-btn').forEach((b) => {
       b.addEventListener('click', () => this.controller.openEditor(b.dataset.stayId, this));
     });
+
+    const detailEdit = this.rootEl.querySelector('#dis-detail-edit-btn');
+    if (detailEdit && vm.inspectedStay) {
+      detailEdit.addEventListener('click', () => this.controller.openEditor(vm.inspectedStay.stayId, this));
+    }
+    const detailClose = this.rootEl.querySelector('#dis-detail-close-btn');
+    if (detailClose) {
+      detailClose.addEventListener('click', () => this.controller.closeDetail(this));
+    }
+
     const ef = this.rootEl.querySelector('#discharge-editor-form');
     if (ef) {
+      const statusSel = ef.querySelector('#dis-next-status');
+      const actualGrp = ef.querySelector('#dis-actual-at-group');
+      const cancelGrp = ef.querySelector('#dis-cancel-reason-group');
+      const actualInp = ef.querySelector('#dis-actual-at');
+      const cancelInp = ef.querySelector('#dis-cancel-reason');
+
+      if (statusSel) {
+        statusSel.addEventListener('change', () => {
+          const val = statusSel.value;
+          const isDischarged = val === DischargeStatus.DISCHARGED;
+          const isCancelled = val === DischargeStatus.CANCELLED;
+          if (actualGrp) actualGrp.classList.toggle('hidden', !isDischarged);
+          if (cancelGrp) cancelGrp.classList.toggle('hidden', !isCancelled);
+          if (!isDischarged && actualInp) actualInp.value = '';
+          if (!isCancelled && cancelInp) cancelInp.value = '';
+        });
+      }
+
       ef.addEventListener('submit', (e) => {
         e.preventDefault();
         const fd = new FormData(ef);
+        const nextStatus = fd.get('nextStatus');
         this.controller.submitUpdate(
           vm.inspectedStay.stayId,
           {
-            nextStatus: fd.get('nextStatus'),
+            nextStatus,
             plannedAtUtc: localInputToUtcIso(fd.get('plannedAtLocal')),
-            actualAtUtc: localInputToUtcIso(fd.get('actualAtLocal')),
-            cancelReason: fd.get('cancelReason'),
+            actualAtUtc: nextStatus === DischargeStatus.DISCHARGED ? localInputToUtcIso(fd.get('actualAtLocal')) : null,
+            cancelReason: nextStatus === DischargeStatus.CANCELLED ? fd.get('cancelReason') : '',
           },
           fd.get('expectedVersion'),
           this
@@ -3484,6 +3815,39 @@ class DischargeView {
     }
     const cb = this.rootEl.querySelector('#dis-cancel-btn');
     if (cb) cb.addEventListener('click', () => this.controller.cancelEditor(this));
+    const inlinePanel = this.rootEl.querySelector('.inline-panel');
+    if (inlinePanel) {
+      inlinePanel.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (vm.editorOpen) this.controller.cancelEditor(this);
+          else this.controller.closeDetail(this);
+        }
+      });
+    }
+  }
+
+  _applyFocus(vm) {
+    const target = vm.focusTarget;
+    if (!target) return;
+    this.controller.state.focusTarget = null;
+    if (target === 'detail') {
+      focusAndReveal(this.rootEl.querySelector('#stay-detail-heading'));
+    } else if (target === 'editor') {
+      focusAndReveal(this.rootEl.querySelector('#dis-next-status'));
+    } else if (target === 'editorError') {
+      const fieldMap = {
+        dischargeStatus: '#dis-next-status',
+        plannedAt: '#dis-planned-at',
+        actualAt: '#dis-actual-at',
+        cancelReason: '#dis-cancel-reason',
+      };
+      focusAndReveal(this.rootEl.querySelector(fieldMap[vm.editorField] || '#dis-next-status'));
+    } else if (target.stayId) {
+      const cls = target.type === 'viewBtn' ? '.dis-view-btn' : '.dis-edit-btn';
+      const btn = Array.from(this.rootEl.querySelectorAll(cls)).find((b) => b.dataset.stayId === target.stayId);
+      focusAndReveal(btn);
+    }
   }
 }
 
@@ -3505,7 +3869,7 @@ class StaffingView {
         <div class="panel-header">
           <div>
             <h2 id="f03-heading">F03: Staffing Levels (UC-05 / UC-06)</h2>
-            <p class="subtitle">Operational counts by department, staff role, and shift · Missing counts display <strong>Not recorded</strong> instead of zero.</p>
+            <p class="subtitle">Operational counts by department, staff role, and shift · Missing counts display <strong>Not recorded</strong> instead of zero · All times ICT (UTC+7).</p>
           </div>
         </div>
 
@@ -3538,11 +3902,13 @@ class StaffingView {
           </div>
         </form>
 
+        ${!vm.canEdit ? '<div class="readonly-notice" role="note">To update staffing counts, switch to Staffing Coordinator or Hospital Administrator.</div>' : ''}
+
         ${this._renderBody(vm)}
-        ${vm.editingSlot ? this._renderEditor(vm) : ''}
       </section>
     `;
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
   _renderBody(vm) {
@@ -3556,43 +3922,88 @@ class StaffingView {
       `;
     }
     if (!vm.rows || vm.rows.length === 0) {
-      return `<div class="state-box" role="status"><p>No matching staffing combinations found.</p></div>`;
+      return `
+        <div class="state-box" role="status">
+          <p>No matching staffing combinations found.</p>
+          <button type="button" id="stf-clear-filters" class="btn btn-secondary">Clear filters</button>
+        </div>
+      `;
     }
+
+    const editing = vm.editingSlot;
+    let lastGroupKey = null;
+    const rowsHtml = [];
+
+    for (const r of vm.rows) {
+      const groupKey = `${r.departmentId}::${r.shiftId}`;
+      if (groupKey !== lastGroupKey) {
+        lastGroupKey = groupKey;
+        rowsHtml.push(`
+          <tr class="group-header-row">
+            <td colspan="5">${escapeHtml(r.departmentName)} (${escapeHtml(r.departmentId)}) - ${escapeHtml(r.shiftName)}</td>
+          </tr>
+        `);
+      }
+
+      const isEditingThis = Boolean(
+        editing &&
+        editing.departmentId === r.departmentId &&
+        editing.roleId === r.roleId &&
+        editing.shiftId === r.shiftId
+      );
+      const btnLabel = !vm.canEdit
+        ? 'Attempt update'
+        : r.record === null
+          ? 'Record count'
+          : 'Update count';
+
+      rowsHtml.push(`
+        <tr>
+          <td>${escapeHtml(r.roleName)}</td>
+          <td>${escapeHtml(r.shiftName)}</td>
+          <td class="num-col">
+            ${r.record
+              ? `<strong>${r.record.availableCount}</strong>`
+              : renderStatusBadge('Not recorded')}
+          </td>
+          <td>${r.record ? escapeHtml(formatShortHospitalTime(r.record.updatedAtUtc)) : '-'}</td>
+          <td>
+            <button type="button" class="btn btn-sm btn-secondary stf-edit-btn"
+              data-dept="${escapeHtml(r.departmentId)}"
+              data-role="${escapeHtml(r.roleId)}"
+              data-shift="${escapeHtml(r.shiftId)}"
+              aria-expanded="${isEditingThis}">
+              ${btnLabel}
+            </button>
+          </td>
+        </tr>
+      `);
+
+      if (isEditingThis) {
+        rowsHtml.push(`
+          <tr class="inline-panel-row" data-inline-for="${escapeHtml(`${r.departmentId}/${r.roleId}/${r.shiftId}`)}">
+            <td colspan="5" class="inline-panel-cell">
+              <div class="inline-panel">${this._renderEditor(vm)}</div>
+            </td>
+          </tr>
+        `);
+      }
+    }
+
     return `
       <div class="table-wrap" role="region" aria-label="Staffing level table" tabindex="0">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Department</th>
               <th>Role</th>
               <th>Shift</th>
-              <th>Available Count</th>
-              <th>Last Updated</th>
+              <th class="num-col">Available Count</th>
+              <th>Last Updated (ICT)</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            ${vm.rows.map((r) => `
-              <tr>
-                <td>${escapeHtml(r.departmentName)} (${escapeHtml(r.departmentId)})</td>
-                <td>${escapeHtml(r.roleName)}</td>
-                <td>${escapeHtml(r.shiftName)}</td>
-                <td>
-                  ${r.record
-                    ? `<strong class="count-val">${r.record.availableCount}</strong> (v${r.record.version})`
-                    : '<span class="badge badge-unknown">? Not recorded</span>'}
-                </td>
-                <td>${r.record ? escapeHtml(formatHospitalTime(r.record.updatedAtUtc)) : '-'}</td>
-                <td>
-                  <button type="button" class="btn btn-sm btn-secondary stf-edit-btn"
-                    data-dept="${escapeHtml(r.departmentId)}"
-                    data-role="${escapeHtml(r.roleId)}"
-                    data-shift="${escapeHtml(r.shiftId)}">
-                    ${vm.canEdit ? 'Update count' : 'Attempt update'}
-                  </button>
-                </td>
-              </tr>
-            `).join('')}
+            ${rowsHtml.join('')}
           </tbody>
         </table>
       </div>
@@ -3603,6 +4014,11 @@ class StaffingView {
     const slot = vm.editingSlot;
     const currentText = slot.record ? `${slot.record.availableCount} (v${slot.record.version})` : 'Not recorded (v0)';
     const expectedVersion = slot.record ? slot.record.version : 0;
+    const inputVal = vm.draftCount !== null && vm.draftCount !== undefined
+      ? vm.draftCount
+      : (slot.record ? String(slot.record.availableCount) : '');
+    const countInvalid = Boolean(vm.editorError);
+
     return `
       <div class="editor-card" role="region" aria-labelledby="stf-editor-heading">
         <div class="editor-header">
@@ -3615,7 +4031,7 @@ class StaffingView {
           <input type="hidden" name="expectedVersion" value="${expectedVersion}">
           <div class="field">
             <label for="stf-count-input">Available staff count (non-negative whole number)</label>
-            <input id="stf-count-input" name="availableCount" type="text" inputmode="numeric" value="${slot.record ? slot.record.availableCount : ''}" placeholder="e.g., 8">
+            <input id="stf-count-input" name="availableCount" type="text" inputmode="numeric" value="${escapeHtml(inputVal)}"${countInvalid ? ' aria-invalid="true"' : ''} placeholder="e.g., 8">
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save staffing count</button>
@@ -3639,6 +4055,10 @@ class StaffingView {
         }, this);
       });
     }
+    const clearBtn = this.rootEl.querySelector('#stf-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadStaffing({ departmentId: 'ALL', roleId: 'ALL', shiftId: 'ALL' }, this));
+    }
     const retry = this.rootEl.querySelector('#stf-retry-btn');
     if (retry) retry.addEventListener('click', () => this.controller.loadStaffing(vm.filter, this));
     this.rootEl.querySelectorAll('.stf-edit-btn').forEach((b) => {
@@ -3661,6 +4081,28 @@ class StaffingView {
     }
     const cb = this.rootEl.querySelector('#stf-cancel-btn');
     if (cb) cb.addEventListener('click', () => this.controller.cancelEditor(this));
+    if (ef) {
+      ef.closest('.inline-panel')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.controller.cancelEditor(this);
+        }
+      });
+    }
+  }
+
+  _applyFocus(vm) {
+    const target = vm.focusTarget;
+    if (!target) return;
+    this.controller.state.focusTarget = null;
+    if (target === 'editor' || target === 'editorError') {
+      focusAndReveal(this.rootEl.querySelector('#stf-count-input'));
+    } else if (target.type === 'row') {
+      const btn = Array.from(this.rootEl.querySelectorAll('.stf-edit-btn')).find(
+        (b) => b.dataset.dept === target.departmentId && b.dataset.role === target.roleId && b.dataset.shift === target.shiftId
+      );
+      focusAndReveal(btn);
+    }
   }
 }
 
@@ -3677,12 +4119,15 @@ class EquipmentView {
   }
 
   render(vm) {
+    const typeMap = new Map(vm.types.map((t) => [t.id, t]));
+    const locMap = new Map(vm.locations.map((l) => [l.id, l]));
+
     this.rootEl.innerHTML = `
       <section class="panel" aria-labelledby="f04-heading">
         <div class="panel-header">
           <div>
             <h2 id="f04-heading">F04: Critical Equipment (UC-07 / UC-08)</h2>
-            <p class="subtitle">Condition and Availability are tracked separately · Only <strong>Operational</strong> items may be Available or In use · Viewing creates no reservations.</p>
+            <p class="subtitle">Condition and Availability are tracked separately · Only <strong>Operational</strong> items may be Available or In use · Viewing creates no reservations · All times ICT (UTC+7).</p>
           </div>
         </div>
 
@@ -3715,14 +4160,16 @@ class EquipmentView {
           </div>
         </form>
 
-        ${this._renderBody(vm)}
-        ${vm.editorOpen && vm.selectedItem ? this._renderEditor(vm) : ''}
+        ${!vm.canEdit ? '<div class="readonly-notice" role="note">To update equipment status, switch to Equipment Coordinator or Hospital Administrator.</div>' : ''}
+
+        ${this._renderBody(vm, typeMap, locMap)}
       </section>
     `;
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
-  _renderBody(vm) {
+  _renderBody(vm, typeMap, locMap) {
     if (vm.loading) return `<div class="state-box" role="status">Loading equipment records...</div>`;
     if (vm.error) {
       return `
@@ -3733,52 +4180,94 @@ class EquipmentView {
       `;
     }
     if (!vm.items || vm.items.length === 0) {
-      return `<div class="state-box" role="status"><p><strong>No matching equipment found</strong> (no reservation created).</p></div>`;
+      return `
+        <div class="state-box" role="status">
+          <p><strong>No matching equipment found</strong> (no reservation created).</p>
+          <button type="button" id="eq-clear-filters" class="btn btn-secondary">Clear filters</button>
+        </div>
+      `;
     }
+
+    const activeId = vm.editorOpen && vm.selectedItem ? vm.selectedItem.equipmentId : null;
+
     return `
       <div class="table-wrap" role="region" aria-label="Critical equipment list" tabindex="0">
         <table class="data-table">
           <thead>
             <tr>
               <th>Item ID</th>
-              <th>Type</th>
-              <th>Location</th>
+              <th class="equip-col-secondary">Type</th>
+              <th class="equip-col-secondary">Location</th>
               <th>Operational Condition</th>
               <th>Availability</th>
-              <th>Updated</th>
+              <th class="equip-col-secondary">Updated (ICT)</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            ${vm.items.map((e) => `
-              <tr>
-                <td><strong>${escapeHtml(e.equipmentId)}</strong></td>
-                <td>${escapeHtml(e.typeId)}</td>
-                <td>${escapeHtml(e.locationId)}</td>
-                <td>${renderStatusBadge(e.condition)}</td>
-                <td>${renderStatusBadge(e.availability)}</td>
-                <td>${escapeHtml(formatHospitalTime(e.updatedAtUtc))}</td>
-                <td>
-                  <button type="button" class="btn btn-sm btn-secondary eq-edit-btn" data-eq-id="${escapeHtml(e.equipmentId)}">
-                    ${vm.canEdit ? 'Update' : 'Attempt update'}
-                  </button>
-                </td>
-              </tr>
-            `).join('')}
+            ${vm.items.map((e) => {
+              const typeObj = typeMap.get(e.typeId);
+              const locObj = locMap.get(e.locationId);
+              const inlineRow = activeId === e.equipmentId
+                ? `
+                  <tr class="inline-panel-row" data-inline-for="${escapeHtml(e.equipmentId)}">
+                    <td colspan="7" class="inline-panel-cell">
+                      <div class="inline-panel">${this._renderEditor(vm, typeMap, locMap)}</div>
+                    </td>
+                  </tr>
+                `
+                : '';
+
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(e.equipmentId)}</strong></td>
+                  <td class="equip-col-secondary">
+                    ${escapeHtml(typeObj ? typeObj.name : e.typeId)}
+                    <span class="code-muted">(${escapeHtml(e.typeId)})</span>
+                  </td>
+                  <td class="equip-col-secondary">
+                    ${escapeHtml(locObj ? locObj.name : e.locationId)}
+                    <span class="code-muted">(${escapeHtml(e.locationId)})</span>
+                  </td>
+                  <td>${renderStatusBadge(e.condition, 'badge-col-condition')}</td>
+                  <td>${renderStatusBadge(e.availability, 'badge-col-availability')}</td>
+                  <td class="equip-col-secondary">${escapeHtml(formatShortHospitalTime(e.updatedAtUtc))}</td>
+                  <td>
+                    <button type="button" class="btn btn-sm btn-secondary eq-edit-btn" data-eq-id="${escapeHtml(e.equipmentId)}" aria-expanded="${activeId === e.equipmentId}">
+                      ${vm.canEdit ? 'Details / Edit' : 'Attempt update'}
+                    </button>
+                  </td>
+                </tr>
+                ${inlineRow}
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
     `;
   }
 
-  _renderEditor(vm) {
+  _renderEditor(vm, typeMap, locMap) {
     const e = vm.selectedItem;
+    const typeObj = typeMap.get(e.typeId);
+    const locObj = locMap.get(e.locationId);
+    const invLoc = Boolean(vm.editorError && vm.editorField === 'locationId');
+    const invCond = Boolean(vm.editorError && vm.editorField === 'condition');
+    const invAvail = Boolean(vm.editorError && vm.editorField === 'availability');
+    const invReason = Boolean(vm.editorError && vm.editorField === 'reason');
+
     return `
       <div class="editor-card" role="region" aria-labelledby="eq-editor-heading">
         <div class="editor-header">
-          <h3 id="eq-editor-heading">UC-08: Update Equipment - ${escapeHtml(e.equipmentId)} (${escapeHtml(e.typeId)})</h3>
+          <h3 id="eq-editor-heading">UC-08: Equipment Details &amp; Update - ${escapeHtml(e.equipmentId)} (${escapeHtml(typeObj ? typeObj.name : e.typeId)})</h3>
           <span class="meta-chip">Current: ${escapeHtml(e.condition)} / ${escapeHtml(e.availability)} · v${e.version}</span>
         </div>
+        <dl class="kv-grid">
+          <div><dt>Equipment Type</dt><dd>${escapeHtml(typeObj ? typeObj.name : e.typeId)} <span class="code-muted">(${escapeHtml(e.typeId)})</span></dd></div>
+          <div><dt>Current Location</dt><dd>${escapeHtml(locObj ? locObj.name : e.locationId)} <span class="code-muted">(${escapeHtml(e.locationId)})</span></dd></div>
+          <div><dt>Last Updated (ICT)</dt><dd>${escapeHtml(formatShortHospitalTime(e.updatedAtUtc))} · by ${escapeHtml(e.updatedBy || 'system')}</dd></div>
+          <div><dt>Recorded Note / Reason</dt><dd>${escapeHtml(e.reason || 'None recorded')}</dd></div>
+        </dl>
         <p class="helper-text">Proposed rules (Section 3.4.5): Out of service cannot transition directly to Operational; Fault reported/Under maintenance/Out of service must remain Unavailable.</p>
         ${vm.editorError ? `<div class="alert alert-error" role="alert"><strong>Update rejected${vm.editorField ? ` (${escapeHtml(vm.editorField)})` : ''}:</strong> ${escapeHtml(vm.editorError)}</div>` : ''}
         ${vm.conflictRecord ? `<div class="alert alert-warning" role="status">Latest committed item loaded: <strong>${escapeHtml(vm.conflictRecord.condition)} / ${escapeHtml(vm.conflictRecord.availability)}</strong> (v${vm.conflictRecord.version}). Review before resubmitting.</div>` : ''}
@@ -3786,14 +4275,14 @@ class EquipmentView {
           <input type="hidden" name="expectedVersion" value="${e.version}">
           <div class="field">
             <label for="eq-location">Location</label>
-            <select id="eq-location" name="locationId">
-              ${vm.locations.map((l) => `<option value="${escapeHtml(l.id)}"${e.locationId === l.id ? ' selected' : ''}>${escapeHtml(l.id)} - ${escapeHtml(l.name)}</option>`).join('')}
-              <option value="LOC-UNKNOWN">LOC-UNKNOWN (Invalid test location)</option>
+            <select id="eq-location" name="locationId"${invLoc ? ' aria-invalid="true"' : ''}>
+              ${vm.locations.map((l) => `<option value="${escapeHtml(l.id)}"${e.locationId === l.id ? ' selected' : ''}>${escapeHtml(l.name)} (${escapeHtml(l.id)})</option>`).join('')}
+              ${vm.exposeInvalidTestOptions ? '<option value="LOC-UNKNOWN">LOC-UNKNOWN (Invalid test location)</option>' : ''}
             </select>
           </div>
           <div class="field">
             <label for="eq-condition">Operational condition</label>
-            <select id="eq-condition" name="condition">
+            <select id="eq-condition" name="condition"${invCond ? ' aria-invalid="true"' : ''}>
               ${[
                 EquipmentCondition.OPERATIONAL,
                 EquipmentCondition.FAULT_REPORTED,
@@ -3805,13 +4294,13 @@ class EquipmentView {
           </div>
           <div class="field">
             <label for="eq-availability">Availability</label>
-            <select id="eq-availability" name="availability">
+            <select id="eq-availability" name="availability"${invAvail ? ' aria-invalid="true"' : ''}>
               ${Object.values(EquipmentAvailability).map((a) => `<option value="${escapeHtml(a)}"${e.availability === a ? ' selected' : ''}>${escapeHtml(a)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label for="eq-reason">Clearance / reason note</label>
-            <input id="eq-reason" name="reason" type="text" value="${escapeHtml(e.reason)}" placeholder="Required for clearance or Out of service">
+            <input id="eq-reason" name="reason" type="text" value="${escapeHtml(e.reason)}"${invReason ? ' aria-invalid="true"' : ''} placeholder="Required for clearance or Out of service">
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save equipment update</button>
@@ -3834,6 +4323,10 @@ class EquipmentView {
           condition: fd.get('condition'),
         }, this);
       });
+    }
+    const clearBtn = this.rootEl.querySelector('#eq-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadEquipment({ typeId: 'ALL', locationId: 'ALL', condition: 'ALL' }, this));
     }
     const retry = this.rootEl.querySelector('#eq-retry-btn');
     if (retry) retry.addEventListener('click', () => this.controller.loadEquipment(vm.filter, this));
@@ -3860,6 +4353,34 @@ class EquipmentView {
     }
     const cb = this.rootEl.querySelector('#eq-cancel-btn');
     if (cb) cb.addEventListener('click', () => this.controller.cancelEditor(this));
+    if (ef) {
+      ef.closest('.inline-panel')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.controller.cancelEditor(this);
+        }
+      });
+    }
+  }
+
+  _applyFocus(vm) {
+    const target = vm.focusTarget;
+    if (!target) return;
+    this.controller.state.focusTarget = null;
+    if (target === 'editor') {
+      focusAndReveal(this.rootEl.querySelector('#eq-location'));
+    } else if (target === 'editorError') {
+      const fieldMap = {
+        locationId: '#eq-location',
+        condition: '#eq-condition',
+        availability: '#eq-availability',
+        reason: '#eq-reason',
+      };
+      focusAndReveal(this.rootEl.querySelector(fieldMap[vm.editorField] || '#eq-location'));
+    } else if (target.type === 'row' && target.equipmentId) {
+      const btn = Array.from(this.rootEl.querySelectorAll('.eq-edit-btn')).find((b) => b.dataset.eqId === target.equipmentId);
+      focusAndReveal(btn);
+    }
   }
 }
 
@@ -3881,7 +4402,7 @@ class DashboardView {
         <div class="panel-header">
           <div>
             <h2 id="f05-dash-heading">F05: Operational Dashboard (UC-09)</h2>
-            <p class="subtitle">Aggregated view across beds, discharges, staffing, and equipment · Proposed freshness target: <strong>60 seconds</strong> (NFR-03) · <em>Simulated Power BI Adapter</em></p>
+            <p class="subtitle">Aggregated view across beds, discharges, staffing, and equipment · Proposed freshness target: <strong>60 seconds</strong> (NFR-03) · All times ICT (UTC+7) · <em>Simulated Power BI Adapter</em></p>
           </div>
           <span class="meta-chip">Mocked Power BI Service</span>
         </div>
@@ -3910,6 +4431,14 @@ class DashboardView {
       </section>
     `;
     this._bindEvents(vm);
+    this._applyFocus();
+  }
+
+  _formatKpiValue(v) {
+    if (v.displayFormat === 'count-across-slots') {
+      return `<p class="kpi-value">${v.value} <span class="kpi-unit">available staff across ${v.total} recorded slots</span></p>`;
+    }
+    return `<p class="kpi-value">${v.value} <span class="kpi-unit">/ ${v.total} ${escapeHtml(v.unit)}</span></p>`;
   }
 
   _renderBody(vm) {
@@ -3925,31 +4454,44 @@ class DashboardView {
     const res = vm.dashboardResult;
     if (!res) return '';
     if (res.empty) {
-      return `<div class="state-box" role="status"><p><strong>No matching dashboard data</strong> for the selected scope (not zero values).</p></div>`;
+      return `
+        <div class="state-box" role="status">
+          <p><strong>No matching dashboard data</strong> for the selected scope (not zero values).</p>
+          <button type="button" id="dash-clear-filters" class="btn btn-secondary">Clear filters</button>
+        </div>
+      `;
     }
 
+    const selectedId = vm.selectedVisualDetail?.id || null;
     return `
       ${res.isStale ? '<div class="alert alert-warning" role="status">▲ <strong>Stale dashboard data:</strong> One or more resource categories exceed the proposed 60-second freshness target (NFR-03).</div>' : ''}
       <div class="kpi-grid">
-        ${res.visuals.map((v) => `
-          <article class="kpi-card ${v.isStale ? 'kpi-stale' : ''}">
-            <div class="kpi-top">
-              <span class="kpi-cat">${escapeHtml(v.category)}</span>
-              ${v.isStale ? '<span class="badge badge-warning">▲ Stale (&gt;60s)</span>' : '<span class="badge badge-ready">✓ Fresh</span>'}
-            </div>
-            <h3>${escapeHtml(v.title)}</h3>
-            <p class="kpi-value">${v.value} <span class="kpi-unit">/ ${v.total} ${escapeHtml(v.unit)}</span></p>
-            <p class="kpi-time">Updated: ${escapeHtml(formatHospitalTime(v.updatedAtUtc))}</p>
-            <button type="button" class="btn btn-sm btn-ghost dash-detail-btn" data-vis-id="${escapeHtml(v.id)}">Inspect metric</button>
-          </article>
-        `).join('')}
+        ${res.visuals.map((v) => {
+          const isSelected = selectedId === v.id;
+          return `
+            <article class="kpi-card ${v.isStale ? 'kpi-stale' : ''}${isSelected ? ' kpi-card-expanded' : ''}">
+              <div class="kpi-top">
+                <span class="kpi-cat">${escapeHtml(v.category)}</span>
+                ${v.isStale ? '<span class="badge badge-warning">▲ Stale (&gt;60s)</span>' : '<span class="badge badge-ready">✓ Fresh</span>'}
+              </div>
+              <h3>${escapeHtml(v.title)}</h3>
+              ${this._formatKpiValue(v)}
+              <p class="kpi-time">Updated: ${escapeHtml(formatShortHospitalTime(v.updatedAtUtc))}</p>
+              <button type="button" class="btn btn-sm btn-ghost dash-detail-btn" data-vis-id="${escapeHtml(v.id)}" aria-expanded="${isSelected ? 'true' : 'false'}">${isSelected ? 'Hide details' : 'Inspect metric'}</button>
+              ${isSelected ? `
+                <div class="kpi-inline-detail" role="region" aria-label="Metric detail for ${escapeHtml(v.title)}">
+                  <div class="inline-detail-header">
+                    <strong>${escapeHtml(v.title)}</strong>
+                    <button type="button" class="btn btn-sm btn-ghost dash-detail-close" aria-label="Close ${escapeHtml(v.title)} details">Close</button>
+                  </div>
+                  <p>Category: <strong>${escapeHtml(v.category)}</strong> · Current: <strong>${v.value}</strong>${v.displayFormat === 'count-across-slots' ? ` available staff across ${v.total} recorded slots` : ` of ${v.total} ${escapeHtml(v.unit)}`}</p>
+                  <p class="helper-text">Source timestamp: ${escapeHtml(formatHospitalTime(v.updatedAtUtc))}</p>
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('')}
       </div>
-      ${vm.selectedVisualDetail ? `
-        <div class="detail-card" role="region" aria-label="Selected metric breakdown">
-          <h3>Metric Detail: ${escapeHtml(vm.selectedVisualDetail.title)}</h3>
-          <p>Category: <strong>${escapeHtml(vm.selectedVisualDetail.category)}</strong> · Current Value: <strong>${vm.selectedVisualDetail.value}</strong> of ${vm.selectedVisualDetail.total} ${escapeHtml(vm.selectedVisualDetail.unit)} · Source timestamp: ${escapeHtml(formatHospitalTime(vm.selectedVisualDetail.updatedAtUtc))}</p>
-        </div>
-      ` : ''}
     `;
   }
 
@@ -3963,10 +4505,30 @@ class DashboardView {
       });
     }
     const retry = this.rootEl.querySelector('#dash-retry-btn');
-    if (retry) retry.addEventListener('click', () => this.controller.loadDashboard(vm.filter, this));
+    if (retry) retry.addEventListener('click', () => this.controller.loadDashboard(vm.filter, this, 'retry'));
+    const clearBtn = this.rootEl.querySelector('#dash-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadDashboard({ departmentId: 'ALL', period: '24h' }, this, 'dept'));
+    }
     this.rootEl.querySelectorAll('.dash-detail-btn').forEach((b) => {
       b.addEventListener('click', () => this.controller.selectVisual(b.dataset.visId, this));
     });
+    const closeBtn = this.rootEl.querySelector('.dash-detail-close');
+    if (closeBtn) closeBtn.addEventListener('click', () => this.controller.closeVisual(this));
+  }
+
+  _applyFocus() {
+    const ft = typeof this.controller.consumeFocusTarget === 'function' ? this.controller.consumeFocusTarget() : null;
+    if (!ft) return;
+    if (ft === 'retry') {
+      focusAndReveal(this.rootEl.querySelector('#dash-retry-btn'));
+    } else if (ft === 'dept') {
+      focusAndReveal(this.rootEl.querySelector('#dash-dept-filter'));
+    } else if (ft.type === 'detail-close') {
+      focusAndReveal(this.rootEl.querySelector('.kpi-inline-detail .dash-detail-close'));
+    } else if (ft.type === 'inspect') {
+      focusAndReveal(this.rootEl.querySelector(`.dash-detail-btn[data-vis-id="${ft.visId}"]`));
+    }
   }
 }
 
@@ -3979,12 +4541,18 @@ class CustomiseView {
   render(vm) {
     const caps = vm.capabilities;
     const draft = vm.customiseDraft || { metrics: [], departmentIds: [], period: '24h', layout: 'grid' };
+    const deptItems = vm.departmentItems || caps.departments.map((id) => ({ id, name: id }));
+    const metricsInvalid = vm.customiseField === 'metrics';
+    const deptsInvalid = vm.customiseField === 'departmentIds';
+    const layoutInvalid = vm.customiseField === 'layout';
+    const viewNameInvalid = vm.customiseField === 'personalViews' || vm.customiseField === 'viewName';
+
     this.rootEl.innerHTML = `
       <section class="panel" aria-labelledby="f05-cust-heading">
         <div class="panel-header">
           <div>
             <h2 id="f05-cust-heading">F05: Customise Dashboard or Report (UC-10)</h2>
-            <p class="subtitle">Customisation is a <strong>Must</strong> capability · Personal saved views are a <strong>Should</strong> feature (${vm.personalViewsEnabled ? 'Enabled' : 'Disabled'}).</p>
+            <p class="subtitle">Customisation is a <strong>Must</strong> capability · Saving personal views is a <strong>Should</strong> feature (${vm.personalViewsEnabled ? 'Enabled' : 'Disabled'}).</p>
           </div>
           ${vm.savedView ? `<span class="meta-chip">Saved view active (v${vm.savedView.version})</span>` : '<span class="meta-chip">No saved personal view</span>'}
         </div>
@@ -3994,30 +4562,30 @@ class CustomiseView {
 
         <form id="customise-form" class="editor-card">
           <div class="form-grid">
-            <fieldset class="field-group">
+            <fieldset id="cust-metrics-group" class="field-group${metricsInvalid ? ' field-invalid' : ''}"${metricsInvalid ? ' aria-invalid="true"' : ''} tabindex="-1">
               <legend>Permitted metrics (role: ${escapeHtml(vm.session.role)})</legend>
               ${caps.metrics.map((m) => `
                 <label class="checkbox-row">
-                  <input type="checkbox" name="metrics" value="${escapeHtml(m.id)}"${draft.metrics.includes(m.id) ? ' checked' : ''}>
+                  <input type="checkbox" name="metrics" value="${escapeHtml(m.id)}"${draft.metrics.includes(m.id) ? ' checked' : ''}${metricsInvalid ? ' aria-invalid="true"' : ''}>
                   <span>${escapeHtml(m.label)}</span>
                 </label>
               `).join('')}
               ${vm.session.restrictedMetrics.length > 0 ? `<p class="helper-text">Restricted for this role (hidden): ${escapeHtml(vm.session.restrictedMetrics.join(', '))}</p>` : ''}
             </fieldset>
 
-            <fieldset class="field-group">
+            <fieldset id="cust-depts-group" class="field-group${deptsInvalid ? ' field-invalid' : ''}"${deptsInvalid ? ' aria-invalid="true"' : ''} tabindex="-1">
               <legend>Permitted department filters</legend>
-              ${caps.departments.map((d) => `
+              ${deptItems.map((d) => `
                 <label class="checkbox-row">
-                  <input type="checkbox" name="departmentIds" value="${escapeHtml(d)}"${draft.departmentIds.includes(d) ? ' checked' : ''}>
-                  <span>${escapeHtml(d)}</span>
+                  <input type="checkbox" name="departmentIds" value="${escapeHtml(d.id)}"${draft.departmentIds.includes(d.id) ? ' checked' : ''}${deptsInvalid ? ' aria-invalid="true"' : ''}>
+                  <span>${escapeHtml(d.name)}${d.name !== d.id ? ` <span class="helper-text">(${escapeHtml(d.id)})</span>` : ''}</span>
                 </label>
               `).join('')}
             </fieldset>
 
             <div class="field">
               <label for="cust-layout">Layout</label>
-              <select id="cust-layout" name="layout">
+              <select id="cust-layout" name="layout"${layoutInvalid ? ' aria-invalid="true"' : ''}>
                 ${caps.layouts.map((l) => `<option value="${escapeHtml(l.id)}"${draft.layout === l.id ? ' selected' : ''}>${escapeHtml(l.label)}</option>`).join('')}
               </select>
             </div>
@@ -4032,8 +4600,8 @@ class CustomiseView {
 
             ${vm.personalViewsEnabled ? `
               <div class="field">
-                <label for="cust-view-name">Personal view name (Should feature)</label>
-                <input id="cust-view-name" name="viewName" type="text" value="${escapeHtml(vm.savedView ? vm.savedView.name : 'My Shift Overview')}">
+                <label for="cust-view-name">View name</label>
+                <input id="cust-view-name" name="viewName" type="text" value="${escapeHtml(vm.savedView ? vm.savedView.name : 'My Shift Overview')}"${viewNameInvalid ? ' aria-invalid="true"' : ''}>
               </div>
             ` : ''}
           </div>
@@ -4045,23 +4613,64 @@ class CustomiseView {
           </div>
         </form>
 
-        ${vm.previewResult ? `
-          <div class="detail-card" role="region" aria-label="Customised report preview">
-            <h3>Preview (${escapeHtml(draft.layout)} · ${escapeHtml(draft.period)} - unsaved until saved)</h3>
-            <div class="kpi-grid">
-              ${vm.previewResult.visuals.map((v) => `
-                <div class="kpi-card">
-                  <span class="kpi-cat">${escapeHtml(v.category)}</span>
-                  <h4>${escapeHtml(v.title)}</h4>
-                  <p class="kpi-value">${v.value} <span class="kpi-unit">/ ${v.total}</span></p>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        ` : ''}
+        ${vm.previewResult ? this._renderPreview(vm, draft, caps) : ''}
       </section>
     `;
     this._bindEvents();
+    this._applyFocus(vm);
+  }
+
+  _renderPreview(vm, draft, caps) {
+    const layoutLabel = caps.layouts.find((l) => l.id === draft.layout)?.label || draft.layout;
+    const periodLabel = draft.period === '7d' ? 'Last 7 days' : 'Last 24 hours';
+    const layoutClass =
+      draft.layout === 'compact'
+        ? 'preview-layout-compact'
+        : draft.layout === 'executive-dense'
+          ? 'preview-layout-executive'
+          : 'preview-layout-grid';
+
+    const itemsHtml = vm.previewResult.visuals.map((v) => {
+      const valueText = v.displayFormat === 'count-across-slots'
+        ? `${v.value} available across ${v.total} slots`
+        : `${v.value} / ${v.total}`;
+      if (draft.layout === 'compact') {
+        return `
+          <div class="kpi-card preview-compact-row">
+            <div class="preview-compact-meta">
+              <span class="kpi-cat">${escapeHtml(v.category)}</span>
+              <h4>${escapeHtml(v.title)}</h4>
+            </div>
+            <p class="kpi-value">${v.value} <span class="kpi-unit">${v.displayFormat === 'count-across-slots' ? `available across ${v.total} slots` : `/ ${v.total}`}</span></p>
+          </div>
+        `;
+      }
+      if (draft.layout === 'executive-dense') {
+        return `
+          <div class="kpi-card preview-exec-tile">
+            <span class="kpi-cat">${escapeHtml(v.category)}</span>
+            <h4>${escapeHtml(v.title)}</h4>
+            <p class="kpi-value">${escapeHtml(valueText)}</p>
+          </div>
+        `;
+      }
+      return `
+        <div class="kpi-card">
+          <span class="kpi-cat">${escapeHtml(v.category)}</span>
+          <h4>${escapeHtml(v.title)}</h4>
+          <p class="kpi-value">${v.value} <span class="kpi-unit">${v.displayFormat === 'count-across-slots' ? `available across ${v.total} slots` : `/ ${v.total}`}</span></p>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="detail-card" role="region" aria-labelledby="customise-preview-heading">
+        <h3 id="customise-preview-heading" tabindex="-1">Preview (${escapeHtml(layoutLabel)} - ${escapeHtml(periodLabel)} - unsaved until saved)</h3>
+        <div id="customise-preview" class="${layoutClass}">
+          ${itemsHtml}
+        </div>
+      </div>
+    `;
   }
 
   _collectForm() {
@@ -4083,7 +4692,7 @@ class CustomiseView {
     if (pBtn) {
       pBtn.addEventListener('click', () => {
         const { config } = this._collectForm();
-        this.controller.previewReport(config, this);
+        this.controller.previewReport(config, this, true);
       });
     }
     const sBtn = this.rootEl.querySelector('#cust-save-btn');
@@ -4096,12 +4705,59 @@ class CustomiseView {
     const cBtn = this.rootEl.querySelector('#cust-cancel-btn');
     if (cBtn) cBtn.addEventListener('click', () => this.controller.cancelCustomise(this));
   }
+
+  _applyFocus(vm) {
+    const ft = typeof this.controller.consumeFocusTarget === 'function' ? this.controller.consumeFocusTarget() : null;
+    if (!ft) return;
+    if (ft === 'preview') {
+      focusAndReveal(this.rootEl.querySelector('#customise-preview-heading'));
+    } else if (ft === 'banner') {
+      focusAndReveal(this.rootEl.querySelector('.alert'));
+    } else if (ft === 'error-field') {
+      let target = null;
+      if (vm.customiseField === 'metrics') {
+        target = this.rootEl.querySelector('#cust-metrics-group input[name="metrics"]') || this.rootEl.querySelector('#cust-metrics-group');
+      } else if (vm.customiseField === 'departmentIds') {
+        target = this.rootEl.querySelector('#cust-depts-group input[name="departmentIds"]') || this.rootEl.querySelector('#cust-depts-group');
+      } else if (vm.customiseField === 'layout') {
+        target = this.rootEl.querySelector('#cust-layout');
+      } else if (vm.customiseField === 'personalViews' || vm.customiseField === 'viewName') {
+        target = this.rootEl.querySelector('#cust-view-name');
+      }
+      focusAndReveal(target || this.rootEl.querySelector('.alert-error'));
+    }
+  }
 }
 
   // === view/adminSyncView.js ===
 /**
  * AdminView (UC-11) and SyncView (UC-12 + Audit/Failure Log inspection) for F06.
  */
+
+const CATEGORY_META = Object.freeze({
+  Ward: { plural: 'Wards', singular: 'ward' },
+  Department: { plural: 'Departments', singular: 'department' },
+  StaffRole: { plural: 'Staff roles', singular: 'staff role' },
+  Shift: { plural: 'Shifts', singular: 'shift' },
+  EquipmentType: { plural: 'Equipment types', singular: 'equipment type' },
+  Location: { plural: 'Equipment locations', singular: 'equipment location' },
+});
+
+function getCategoryMeta(cat) {
+  return CATEGORY_META[cat] || { plural: cat, singular: String(cat || 'entry').toLowerCase() };
+}
+
+function renderLabeledCounts(s) {
+  return `
+    <div class="labeled-counts">
+      <span class="count-chip">Accepted: <strong>${s.acceptedCount}</strong></span>
+      <span class="count-chip">Skipped (duplicate): <strong>${s.duplicateCount}</strong></span>
+      <span class="count-chip">Rejected: <strong>${s.rejectedCount}</strong></span>
+      <span class="count-chip">Conflicts: <strong>${s.conflictCount}</strong></span>
+      <span class="count-chip">Failed: <strong>${s.failedCount}</strong></span>
+    </div>
+  `;
+}
 
 class AdminView {
   constructor(rootEl, controller) {
@@ -4114,11 +4770,17 @@ class AdminView {
       this.rootEl.innerHTML = `
         <section class="panel" aria-labelledby="f06-admin-heading">
           <h2 id="f06-admin-heading">F06: Knowledge-Level Data Administration (UC-11)</h2>
-          <div class="alert alert-error" role="alert"><strong>Access denied:</strong> ${escapeHtml(vm.accessError)}</div>
+          <div class="readonly-notice alert alert-error" role="alert">
+            <p><strong>Hospital Administrator role required.</strong> Switch persona to <strong>Kiet SysAdmin (Hospital Administrator)</strong> in the Demo Harness to manage reference data.</p>
+            <p class="helper-text">${escapeHtml(vm.accessError)}</p>
+          </div>
         </section>
       `;
       return;
     }
+
+    const meta = getCategoryMeta(vm.category);
+    const depsById = vm.dependenciesById || {};
 
     this.rootEl.innerHTML = `
       <section class="panel" aria-labelledby="f06-admin-heading">
@@ -4127,18 +4789,24 @@ class AdminView {
             <h2 id="f06-admin-heading">F06: Knowledge-Level Data Administration (UC-11)</h2>
             <p class="subtitle">Manage shared classification categories · Deactivation is blocked if active operational records depend on the entry.</p>
           </div>
-          <button type="button" id="ref-add-btn" class="btn btn-primary">Add ${escapeHtml(vm.category)}</button>
+          <button type="button" id="ref-add-btn" class="btn btn-primary">Add ${escapeHtml(meta.singular)}</button>
         </div>
 
         ${renderBanner(vm.banner)}
 
         <div class="tab-strip" role="tablist" aria-label="Reference categories">
-          ${vm.categories.map((cat) => `
-            <button type="button" role="tab" aria-selected="${vm.category === cat}" class="tab-btn ${vm.category === cat ? 'active' : ''}" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>
-          `).join('')}
+          ${vm.categories.map((cat) => {
+            const cMeta = getCategoryMeta(cat);
+            const active = vm.category === cat;
+            return `
+              <button type="button" role="tab" aria-selected="${active}" tabindex="${active ? '0' : '-1'}" class="tab-btn ${active ? 'active' : ''}" data-cat="${escapeHtml(cat)}">${escapeHtml(cMeta.plural)}</button>
+            `;
+          }).join('')}
         </div>
 
-        <div class="table-wrap" role="region" aria-label="Reference entries" tabindex="0">
+        ${vm.formMode === 'create' ? this._renderForm(vm, meta) : ''}
+
+        <div class="table-wrap" role="region" aria-label="${escapeHtml(meta.plural)} reference entries" tabindex="0">
           <table class="data-table">
             <thead>
               <tr>
@@ -4147,53 +4815,78 @@ class AdminView {
                 <th>Code</th>
                 <th>State</th>
                 <th>Version</th>
-                <th>Actions</th>
+                <th>Actions &amp; Dependencies</th>
               </tr>
             </thead>
             <tbody>
-              ${vm.items.map((item) => `
-                <tr>
-                  <td><strong>${escapeHtml(item.id)}</strong></td>
-                  <td>${escapeHtml(item.name)}</td>
-                  <td>${escapeHtml(item.code)}</td>
-                  <td>${item.active ? renderStatusBadge('Ready').replace('Ready', 'Active') : renderStatusBadge('Cancelled').replace('Cancelled', 'Inactive')}</td>
-                  <td>v${item.version}</td>
-                  <td class="btn-group">
-                    ${item.active ? `
-                      <button type="button" class="btn btn-sm btn-secondary ref-edit-btn" data-id="${escapeHtml(item.id)}">Edit</button>
-                      <button type="button" class="btn btn-sm btn-danger ref-deact-btn" data-id="${escapeHtml(item.id)}">Deactivate</button>
-                    ` : '<span class="helper-text">Deactivated</span>'}
-                  </td>
-                </tr>
-              `).join('')}
+              ${vm.items.map((item) => {
+                const deps = depsById[item.id] || [];
+                const isEditingRow = vm.formMode === 'edit' && vm.selectedItem?.id === item.id;
+                const depPill = !item.active
+                  ? '<span class="helper-text">Deactivated</span>'
+                  : deps.length > 0
+                    ? `<span class="dep-pill dep-pill-blocked">Blocked: ${deps.length} ${deps.length === 1 ? 'record' : 'records'} (${escapeHtml(deps.slice(0, 3).join(', '))}${deps.length > 3 ? ', ...' : ''})</span>`
+                    : '<span class="dep-pill">No active dependencies</span>';
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(item.id)}</strong></td>
+                    <td>${escapeHtml(item.name)}</td>
+                    <td>${escapeHtml(item.code)}</td>
+                    <td>${item.active ? renderStatusBadge('Ready').replace('Ready', 'Active') : renderStatusBadge('Cancelled').replace('Cancelled', 'Inactive')}</td>
+                    <td>v${item.version}</td>
+                    <td>
+                      <div class="btn-group">
+                        ${item.active ? `
+                          <button type="button" class="btn btn-sm btn-secondary ref-edit-btn" data-id="${escapeHtml(item.id)}" aria-expanded="${isEditingRow ? 'true' : 'false'}">Edit</button>
+                          <button type="button" class="btn btn-sm btn-danger ref-deact-btn" data-id="${escapeHtml(item.id)}">Deactivate</button>
+                        ` : ''}
+                        ${depPill}
+                      </div>
+                    </td>
+                  </tr>
+                  ${isEditingRow ? `
+                    <tr class="inline-panel-row" data-inline-for="${escapeHtml(item.id)}">
+                      <td colspan="6" class="inline-panel-cell">
+                        ${this._renderForm(vm, meta, true)}
+                      </td>
+                    </tr>
+                  ` : ''}
+                `;
+              }).join('')}
             </tbody>
           </table>
         </div>
-
-        ${vm.formMode ? this._renderForm(vm) : ''}
       </section>
     `;
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
-  _renderForm(vm) {
+  _renderForm(vm, meta, inline = false) {
     const item = vm.formMode === 'edit' ? vm.selectedItem : null;
+    const idInvalid = vm.formField === 'id';
+    const nameInvalid = vm.formField === 'name';
+    const codeInvalid = vm.formField === 'code';
+
     return `
-      <div class="editor-card" role="region" aria-labelledby="ref-form-heading">
-        <h3 id="ref-form-heading">${vm.formMode === 'create' ? `Add ${escapeHtml(vm.category)}` : `Edit ${escapeHtml(vm.category)}: ${escapeHtml(item?.id)}`}</h3>
+      <div class="${inline ? 'inline-panel' : 'editor-card'}" role="region" aria-labelledby="ref-form-heading">
+        <div class="editor-header">
+          <h3 id="ref-form-heading" tabindex="-1">${vm.formMode === 'create' ? `Add ${escapeHtml(meta.singular)}` : `Edit ${escapeHtml(meta.singular)}: ${escapeHtml(item?.id)}`}</h3>
+          ${item ? `<span class="meta-chip">v${item.version}</span>` : ''}
+        </div>
         ${vm.formError ? `<div class="alert alert-error" role="alert"><strong>Validation error${vm.formField ? ` (${escapeHtml(vm.formField)})` : ''}:</strong> ${escapeHtml(vm.formError)}</div>` : ''}
         <form id="ref-form" class="form-grid">
           <div class="field">
             <label for="ref-id">Identifier (ID)</label>
-            <input id="ref-id" name="id" type="text" value="${escapeHtml(item ? item.id : '')}" ${vm.formMode === 'edit' ? 'readonly' : ''} placeholder="e.g., W-PED">
+            <input id="ref-id" name="id" type="text" value="${escapeHtml(item ? item.id : '')}" ${vm.formMode === 'edit' ? 'readonly' : ''} placeholder="e.g., W-PED"${idInvalid ? ' aria-invalid="true"' : ''}>
           </div>
           <div class="field">
             <label for="ref-name">Display name</label>
-            <input id="ref-name" name="name" type="text" value="${escapeHtml(item ? item.name : '')}" placeholder="e.g., Paediatric Ward">
+            <input id="ref-name" name="name" type="text" value="${escapeHtml(item ? item.name : '')}" placeholder="e.g., Paediatric Ward"${nameInvalid ? ' aria-invalid="true"' : ''}>
           </div>
           <div class="field">
             <label for="ref-code">External code</label>
-            <input id="ref-code" name="code" type="text" value="${escapeHtml(item ? item.code : '')}" placeholder="Optional code">
+            <input id="ref-code" name="code" type="text" value="${escapeHtml(item ? item.code : '')}" placeholder="Optional code"${codeInvalid ? ' aria-invalid="true"' : ''}>
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save reference</button>
@@ -4204,10 +4897,24 @@ class AdminView {
     `;
   }
 
-  _bindEvents() {
-    this.rootEl.querySelectorAll('.tab-btn').forEach((b) => {
-      b.addEventListener('click', () => this.controller.loadReferences(b.dataset.cat, this));
+  _bindEvents(vm) {
+    const tabs = Array.from(this.rootEl.querySelectorAll('.tab-strip [role="tab"]'));
+    tabs.forEach((b, idx) => {
+      b.addEventListener('click', () => this.controller.loadReferences(b.dataset.cat, this, true));
+      b.addEventListener('keydown', (e) => {
+        let nextIdx = null;
+        if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        if (nextIdx !== null) {
+          e.preventDefault();
+          const nextCat = tabs[nextIdx].dataset.cat;
+          this.controller.loadReferences(nextCat, this, true);
+        }
+      });
     });
+
     const addBtn = this.rootEl.querySelector('#ref-add-btn');
     if (addBtn) addBtn.addEventListener('click', () => this.controller.openRefForm('create', null, this));
     this.rootEl.querySelectorAll('.ref-edit-btn').forEach((b) => {
@@ -4216,6 +4923,7 @@ class AdminView {
     this.rootEl.querySelectorAll('.ref-deact-btn').forEach((b) => {
       b.addEventListener('click', () => this.controller.deactivateReference(b.dataset.id, this));
     });
+
     const form = this.rootEl.querySelector('#ref-form');
     if (form) {
       form.addEventListener('submit', (e) => {
@@ -4226,6 +4934,30 @@ class AdminView {
     }
     const cancel = this.rootEl.querySelector('#ref-cancel-btn');
     if (cancel) cancel.addEventListener('click', () => this.controller.cancelRefForm(this));
+  }
+
+  _applyFocus(vm) {
+    const ft = typeof this.controller.consumeRefFocusTarget === 'function' ? this.controller.consumeRefFocusTarget() : null;
+    if (!ft) return;
+    if (ft.type === 'tab') {
+      focusAndReveal(this.rootEl.querySelector(`.tab-strip [role="tab"][data-cat="${ft.category}"]`));
+    } else if (ft.type === 'ref-id') {
+      focusAndReveal(this.rootEl.querySelector('#ref-id'));
+    } else if (ft.type === 'ref-name') {
+      focusAndReveal(this.rootEl.querySelector('#ref-name'));
+    } else if (ft.type === 'add-btn') {
+      focusAndReveal(this.rootEl.querySelector('#ref-add-btn'));
+    } else if (ft.type === 'edit-btn') {
+      focusAndReveal(this.rootEl.querySelector(`.ref-edit-btn[data-id="${ft.id}"]`));
+    } else if (ft.type === 'saved') {
+      const btn = this.rootEl.querySelector(`.ref-edit-btn[data-id="${ft.id}"]`);
+      focusAndReveal(btn || this.rootEl.querySelector('.alert'));
+    } else if (ft.type === 'banner') {
+      focusAndReveal(this.rootEl.querySelector('.alert'));
+    } else if (ft.type === 'form-error') {
+      const map = { id: '#ref-id', name: '#ref-name', code: '#ref-code' };
+      focusAndReveal(this.rootEl.querySelector(map[ft.field] || '#ref-id'));
+    }
   }
 }
 
@@ -4240,62 +4972,84 @@ class SyncView {
       this.rootEl.innerHTML = `
         <section class="panel" aria-labelledby="f06-sync-heading">
           <h2 id="f06-sync-heading">F06: Hospital System Synchronisation (UC-12)</h2>
-          <div class="alert alert-error" role="alert"><strong>Access denied:</strong> ${escapeHtml(vm.accessError)}</div>
+          <div class="readonly-notice alert alert-error" role="alert">
+            <p><strong>Hospital Administrator role required.</strong> Switch persona to <strong>Kiet SysAdmin (Hospital Administrator)</strong> in the Demo Harness to run hospital system synchronisation and inspect logs.</p>
+            <p class="helper-text">${escapeHtml(vm.accessError)}</p>
+          </div>
         </section>
       `;
       return;
     }
 
     const ov = vm.overview;
+    const latest = ov.summaries[0] || null;
+    const preservedOnFailure = Boolean(latest && !latest.lastSuccessUpdated);
+
     this.rootEl.innerHTML = `
       <section class="panel" aria-labelledby="f06-sync-heading">
         <div class="panel-header">
           <div>
             <h2 id="f06-sync-heading">F06: Hospital System Synchronisation (UC-12)</h2>
-            <p class="subtitle">Last successful sync: <strong>${escapeHtml(formatHospitalTime(ov.lastSyncSuccessUtc))}</strong> · Authenticates before requesting records · Idempotent event deduplication.</p>
+            <p class="subtitle">Authenticates before requesting records · Idempotent event deduplication · All times ICT (UTC+7)</p>
           </div>
           <button type="button" id="sync-start-btn" class="btn btn-primary">Start inbound sync</button>
         </div>
 
         ${renderBanner(vm.banner)}
 
-        <div class="two-col">
+        <div class="sync-status-grid" role="region" aria-label="Sync status and latest outcome">
           <div class="detail-card">
-            <h3>Configured Connection &amp; Ownership Policy</h3>
-            <p><strong>Gateway:</strong> ${escapeHtml(ov.connections[0].name)} (<code>${escapeHtml(ov.connections[0].connectionId)}</code>)</p>
-            <ul class="compact-list">
-              ${ov.ownershipRules.map((r) => `<li><code>${escapeHtml(r.fieldPath)}</code> → Owner: <strong>${escapeHtml(r.authoritativeOwner)}</strong> (v${r.version})</li>`).join('')}
-            </ul>
+            <h3>Last Attempt</h3>
+            ${!latest ? '<p class="helper-text">No sync runs executed yet in this session.</p>' : `
+              <p>
+                <strong>${escapeHtml(latest.runId)}</strong> ·
+                ${latest.status === 'Completed' ? renderStatusBadge('Ready').replace('Ready', 'Completed') : renderStatusBadge('Out of service').replace('Out of service', escapeHtml(latest.status))}
+              </p>
+              <p class="helper-text">Completed: ${escapeHtml(formatShortHospitalTime(latest.completedAtUtc || latest.startedAtUtc))}</p>
+              ${latest.errorMessage ? `<p class="helper-text">${escapeHtml(latest.errorMessage)}</p>` : ''}
+              ${renderLabeledCounts(latest)}
+            `}
           </div>
 
           <div class="detail-card">
-            <h3>Recent Sync Run Summaries</h3>
-            ${ov.summaries.length === 0 ? '<p class="helper-text">No sync runs executed yet in this session.</p>' : `
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr><th>Run</th><th>Status</th><th>Acc / Dup / Rej / Conf / Fail</th><th>Last-Success Updated?</th></tr>
-                  </thead>
-                  <tbody>
-                    ${ov.summaries.slice(0, 5).map((s) => `
-                      <tr>
-                        <td><strong>${escapeHtml(s.runId)}</strong></td>
-                        <td>${escapeHtml(s.status)}</td>
-                        <td>${s.acceptedCount} / ${s.duplicateCount} / ${s.rejectedCount} / ${s.conflictCount} / ${s.failedCount}</td>
-                        <td>${s.lastSuccessUpdated ? 'Yes' : 'No (preserved)'}</td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            `}
+            <h3>Last Successful Sync</h3>
+            <p><strong>${escapeHtml(formatHospitalTime(ov.lastSyncSuccessUtc))}</strong></p>
+            <p>
+              ${preservedOnFailure
+                ? `${renderStatusBadge('Cleaning').replace('Cleaning', 'Preserved')} <span class="helper-text">Previous last-success timestamp preserved after failed attempt.</span>`
+                : `${renderStatusBadge('Ready').replace('Ready', 'Current')}`}
+            </p>
           </div>
+        </div>
+
+        <div class="detail-card">
+          <h3>Recent Sync Run Summaries</h3>
+          ${ov.summaries.length === 0 ? '<p class="helper-text">No sync runs executed yet in this session.</p>' : `
+            <div class="table-wrap" role="region" aria-label="Recent sync run summaries" tabindex="0">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Run</th><th>Status</th><th>Time</th><th>Outcome Counts</th><th>Last-Success Updated?</th></tr>
+                </thead>
+                <tbody>
+                  ${ov.summaries.slice(0, 5).map((s) => `
+                    <tr>
+                      <td><strong>${escapeHtml(s.runId)}</strong></td>
+                      <td>${escapeHtml(s.status)}</td>
+                      <td>${escapeHtml(formatShortHospitalTime(s.completedAtUtc || s.startedAtUtc))}</td>
+                      <td>${renderLabeledCounts(s)}</td>
+                      <td>${s.lastSuccessUpdated ? 'Yes' : 'No (preserved)'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
         </div>
 
         <div class="detail-card">
           <h3>Quarantined Conflicts &amp; Non-Authoritative Changes (${ov.conflicts.length})</h3>
           ${ov.conflicts.length === 0 ? '<p class="helper-text">No quarantined conflicts.</p>' : `
-            <div class="table-wrap">
+            <div class="table-wrap" role="region" aria-label="Quarantined conflicts" tabindex="0">
               <table class="data-table">
                 <thead><tr><th>Conflict</th><th>Target</th><th>Incoming vs Local</th><th>Source</th><th>Reason</th></tr></thead>
                 <tbody>
@@ -4328,7 +5082,7 @@ class SyncView {
             <h3>Committed Audit Trail (${vm.audits.length} recent)</h3>
             ${vm.audits.length === 0 ? '<p class="helper-text">No committed updates yet.</p>' : `
               <ul class="compact-list">
-                ${vm.audits.map((a) => `<li><strong>${escapeHtml(a.auditId)}</strong> · ${escapeHtml(a.entityType)} ${escapeHtml(a.entityId)} by <code>${escapeHtml(a.actorId)}</code> at ${escapeHtml(formatHospitalTime(a.timestampUtc))}</li>`).join('')}
+                ${vm.audits.map((a) => `<li><strong>${escapeHtml(a.auditId)}</strong> · ${escapeHtml(a.entityType)} ${escapeHtml(a.entityId)} by <code>${escapeHtml(a.actorId)}</code> at ${escapeHtml(formatShortHospitalTime(a.timestampUtc))}</li>`).join('')}
               </ul>
             `}
           </div>
@@ -4336,16 +5090,31 @@ class SyncView {
             <h3>Security &amp; Failure Log (Separate from Committed Audit, ${vm.failureLogs.length})</h3>
             ${vm.failureLogs.length === 0 ? '<p class="helper-text">No security denials, validation rejections, or failures logged.</p>' : `
               <ul class="compact-list">
-                ${vm.failureLogs.map((l) => `<li><strong>[${escapeHtml(l.category)}]</strong> ${escapeHtml(l.target)} - ${escapeHtml(l.detail)}</li>`).join('')}
+                ${vm.failureLogs.map((l) => `<li><strong>[${escapeHtml(l.category)}]</strong> ${escapeHtml(l.target)} - ${escapeHtml(l.detail)} (${escapeHtml(formatShortHospitalTime(l.timestampUtc))})</li>`).join('')}
               </ul>
             `}
           </div>
         </div>
+
+        <details class="collapsible-card">
+          <summary>Configured connection &amp; field-ownership policy (${ov.ownershipRules.length} rules)</summary>
+          <div class="collapsible-body">
+            ${ov.connections?.[0] ? `<p><strong>Gateway:</strong> ${escapeHtml(ov.connections[0].name)} (<code>${escapeHtml(ov.connections[0].connectionId)}</code>)</p>` : ''}
+            <ul class="compact-list">
+              ${ov.ownershipRules.map((r) => `<li><code>${escapeHtml(r.fieldPath)}</code> -> Owner: <strong>${escapeHtml(r.authoritativeOwner)}</strong> (v${r.version})</li>`).join('')}
+            </ul>
+          </div>
+        </details>
       </section>
     `;
 
     const btn = this.rootEl.querySelector('#sync-start-btn');
     if (btn) btn.addEventListener('click', () => this.controller.startSync('CONN-HOSP-CORE', this));
+
+    const ft = typeof this.controller.consumeSyncFocusTarget === 'function' ? this.controller.consumeSyncFocusTarget() : null;
+    if (ft === 'banner') {
+      focusAndReveal(this.rootEl.querySelector('.alert'));
+    }
   }
 }
 
@@ -4360,7 +5129,7 @@ const ROUTE_SCOPES = {
   beds: {
     label: 'F01 Beds',
     selects: ['bedFreshness'],
-    toggles: ['delay', 'bedOutage', 'persistFail', 'conflict'],
+    toggles: ['delay', 'bedOutage', 'persistFail', 'conflict', 'invalidOpts'],
   },
   discharges: {
     label: 'F02 Discharges',
@@ -4375,7 +5144,7 @@ const ROUTE_SCOPES = {
   equipment: {
     label: 'F04 Equipment',
     selects: [],
-    toggles: ['delay', 'eqOutage', 'persistFail', 'conflict'],
+    toggles: ['delay', 'eqOutage', 'persistFail', 'conflict', 'invalidOpts'],
   },
   dashboard: {
     label: 'F05 Dashboard',
@@ -4460,6 +5229,12 @@ const TOGGLE_DEFS = {
     isChecked: (cfg) => cfg.personalViewsEnabled,
     onChange: (cfg, v) => { cfg.personalViewsEnabled = v; },
   },
+  invalidOpts: {
+    id: 'sim-invalid-opts',
+    label: 'Expose invalid test codes in editor (A1 negative tests)',
+    isChecked: (cfg) => Boolean(cfg.exposeInvalidTestOptions),
+    onChange: (cfg, v) => { cfg.exposeInvalidTestOptions = v; },
+  },
 };
 
 class DemoPanelView {
@@ -4471,7 +5246,7 @@ class DemoPanelView {
     this.onPersonaChange = onPersonaChange;
     this.onSimChange = onSimChange;
     this.onReset = onReset;
-    this.collapsed = false;
+    this.collapsed = true;
   }
 
   render() {
@@ -4605,6 +5380,7 @@ function createHospitalApp(initialPersonaId = DEMO_PERSONAS[4].userId) {
     failNextPersistence: false,
     injectConcurrencyConflict: false,
     personalViewsEnabled: true,
+    exposeInvalidTestOptions: false,
     syncScenario: 'mixed',
   };
 
@@ -4676,6 +5452,7 @@ function createHospitalApp(initialPersonaId = DEMO_PERSONAS[4].userId) {
       simConfig.failNextPersistence = false;
       simConfig.injectConcurrencyConflict = false;
       simConfig.bedFreshnessMode = 'normal';
+      simConfig.exposeInvalidTestOptions = false;
       simConfig.syncScenario = 'mixed';
     },
   };
@@ -4772,6 +5549,7 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
       demoPanel.render();
       await navigate('beds');
       app.controllers.bed.openEditor('B-101', views.beds);
+      window.scrollTo(0, 0);
     } else if (scene === 'f02-edit') {
       app.setSessionById('usr-ward-ed-icu');
       updateUserHeader();
@@ -4809,6 +5587,7 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
       app.setSessionById('usr-staff-01');
       app.simConfig.delayDashboardData = true;
       updateUserHeader();
+      demoPanel.collapsed = false;
       demoPanel.render();
       await navigate('dashboard');
     } else if (scene === 'f05-customise') {
@@ -4833,6 +5612,7 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
     } else if (scene === 'f06-sync') {
       app.setSessionById('usr-admin-01');
       updateUserHeader();
+      demoPanel.collapsed = false;
       demoPanel.render();
       await navigate('sync');
       app.controllers.admin.startSync('CONN-HOSP-CORE', views.sync);

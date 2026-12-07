@@ -22,30 +22,47 @@ export class ReportingController {
       personalViewsEnabled: true,
       savedView: null,
       capabilities: null,
+      focusTarget: null,
     };
   }
 
-  async loadDashboard(filter = this.state.filter, view) {
+  async loadDashboard(filter = this.state.filter, view, focusHint = null) {
     this.state.filter = { ...this.state.filter, ...filter };
     this.state.loading = true;
     this.state.dashboardError = null;
+    this.state.selectedVisualDetail = null;
+    this.state.focusTarget = null;
     view.render(this.getDashboardViewModel());
 
     await this.simDelay();
     try {
       this.state.dashboardResult = this.reportingService.getOperationalDashboard(this.getSession(), this.state.filter);
       this.state.loading = false;
+      this.state.focusTarget = focusHint === 'retry' || focusHint === 'dept' ? 'dept' : null;
     } catch (err) {
       this.state.loading = false;
       this.state.dashboardError = err.message;
       this.state.dashboardResult = null;
+      this.state.focusTarget = focusHint === 'retry' ? 'retry' : null;
     }
     view.render(this.getDashboardViewModel());
   }
 
   selectVisual(visualId, view) {
     if (!this.state.dashboardResult) return;
+    if (this.state.selectedVisualDetail && this.state.selectedVisualDetail.id === visualId) {
+      this.closeVisual(view);
+      return;
+    }
     this.state.selectedVisualDetail = this.state.dashboardResult.visuals.find((v) => v.id === visualId) || null;
+    this.state.focusTarget = this.state.selectedVisualDetail ? { type: 'detail-close', visId: visualId } : null;
+    view.render(this.getDashboardViewModel());
+  }
+
+  closeVisual(view) {
+    const prevId = this.state.selectedVisualDetail?.id || null;
+    this.state.selectedVisualDetail = null;
+    this.state.focusTarget = prevId ? { type: 'inspect', visId: prevId } : null;
     view.render(this.getDashboardViewModel());
   }
 
@@ -59,6 +76,7 @@ export class ReportingController {
     this.state.customiseField = null;
     this.state.customiseBanner = null;
     this.state.previewResult = null;
+    this.state.focusTarget = null;
     const base = opts.savedView
       ? structuredClone(opts.savedView.config)
       : {
@@ -71,25 +89,32 @@ export class ReportingController {
     view.render(this.getCustomiseViewModel());
   }
 
-  previewReport(configInput, view) {
+  previewReport(configInput, view, interactive = false) {
     this.state.customiseDraft = { ...configInput };
     this.state.customiseError = null;
     this.state.customiseField = null;
     this.state.customiseBanner = null;
+    this.state.focusTarget = null;
     try {
       const res = this.reportingService.previewCustomReport(this.getSession(), configInput);
       this.state.previewResult = res.preview;
+      if (interactive) {
+        this.state.focusTarget = 'preview';
+      }
     } catch (err) {
       this.state.previewResult = null;
       this.state.customiseError = err.message;
       this.state.customiseField = err.field || null;
+      this.state.focusTarget = 'error-field';
     }
     view.render(this.getCustomiseViewModel());
   }
 
   savePersonalView(configInput, viewName, view) {
+    this.state.customiseDraft = { ...configInput };
     this.state.customiseError = null;
     this.state.customiseField = null;
+    this.state.focusTarget = null;
     try {
       const res = this.reportingService.savePersonalView(this.getSession(), configInput, viewName);
       this.state.savedView = res.savedView;
@@ -97,9 +122,11 @@ export class ReportingController {
         type: 'success',
         text: `Personal view "${res.savedView.name}" saved (v${res.savedView.version}). Reopening restores this configuration.`,
       };
+      this.state.focusTarget = 'banner';
     } catch (err) {
       this.state.customiseError = err.message;
       this.state.customiseField = err.field || null;
+      this.state.focusTarget = 'error-field';
     }
     view.render(this.getCustomiseViewModel());
   }
@@ -110,7 +137,14 @@ export class ReportingController {
       type: 'info',
       text: 'Customisation edits discarded. Any previously saved personal view remains unchanged.',
     };
+    this.state.focusTarget = 'banner';
     view.render(this.getCustomiseViewModel());
+  }
+
+  consumeFocusTarget() {
+    const ft = this.state.focusTarget;
+    this.state.focusTarget = null;
+    return ft;
   }
 
   getDashboardViewModel() {
@@ -125,9 +159,15 @@ export class ReportingController {
   getCustomiseViewModel() {
     const session = this.getSession();
     const opts = this.reportingService.getCustomiseOptions(session);
+    const deptById = new Map(this.refRepo.findByCategory('Department').map((d) => [d.id, d.name]));
+    const departmentItems = opts.capabilities.departments.map((id) => ({
+      id,
+      name: deptById.get(id) || id,
+    }));
     return {
       ...this.state,
       capabilities: opts.capabilities,
+      departmentItems,
       personalViewsEnabled: opts.personalViewsEnabled,
       savedView: opts.savedView,
       session,

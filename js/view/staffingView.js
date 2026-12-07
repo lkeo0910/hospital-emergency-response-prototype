@@ -2,7 +2,13 @@
  * StaffingView renders F03 Staffing Levels (UC-05 & UC-06).
  * Missing staffing records explicitly display "Not recorded" rather than 0 (FR-19).
  */
-import { escapeHtml, formatHospitalTime, renderBanner } from './uiHelpers.js';
+import {
+  escapeHtml,
+  focusAndReveal,
+  formatShortHospitalTime,
+  renderBanner,
+  renderStatusBadge,
+} from './uiHelpers.js';
 
 export class StaffingView {
   constructor(rootEl, controller) {
@@ -16,7 +22,7 @@ export class StaffingView {
         <div class="panel-header">
           <div>
             <h2 id="f03-heading">F03: Staffing Levels (UC-05 / UC-06)</h2>
-            <p class="subtitle">Operational counts by department, staff role, and shift · Missing counts display <strong>Not recorded</strong> instead of zero.</p>
+            <p class="subtitle">Operational counts by department, staff role, and shift · Missing counts display <strong>Not recorded</strong> instead of zero · All times ICT (UTC+7).</p>
           </div>
         </div>
 
@@ -49,11 +55,13 @@ export class StaffingView {
           </div>
         </form>
 
+        ${!vm.canEdit ? '<div class="readonly-notice" role="note">To update staffing counts, switch to Staffing Coordinator or Hospital Administrator.</div>' : ''}
+
         ${this._renderBody(vm)}
-        ${vm.editingSlot ? this._renderEditor(vm) : ''}
       </section>
     `;
     this._bindEvents(vm);
+    this._applyFocus(vm);
   }
 
   _renderBody(vm) {
@@ -67,43 +75,88 @@ export class StaffingView {
       `;
     }
     if (!vm.rows || vm.rows.length === 0) {
-      return `<div class="state-box" role="status"><p>No matching staffing combinations found.</p></div>`;
+      return `
+        <div class="state-box" role="status">
+          <p>No matching staffing combinations found.</p>
+          <button type="button" id="stf-clear-filters" class="btn btn-secondary">Clear filters</button>
+        </div>
+      `;
     }
+
+    const editing = vm.editingSlot;
+    let lastGroupKey = null;
+    const rowsHtml = [];
+
+    for (const r of vm.rows) {
+      const groupKey = `${r.departmentId}::${r.shiftId}`;
+      if (groupKey !== lastGroupKey) {
+        lastGroupKey = groupKey;
+        rowsHtml.push(`
+          <tr class="group-header-row">
+            <td colspan="5">${escapeHtml(r.departmentName)} (${escapeHtml(r.departmentId)}) - ${escapeHtml(r.shiftName)}</td>
+          </tr>
+        `);
+      }
+
+      const isEditingThis = Boolean(
+        editing &&
+        editing.departmentId === r.departmentId &&
+        editing.roleId === r.roleId &&
+        editing.shiftId === r.shiftId
+      );
+      const btnLabel = !vm.canEdit
+        ? 'Attempt update'
+        : r.record === null
+          ? 'Record count'
+          : 'Update count';
+
+      rowsHtml.push(`
+        <tr>
+          <td>${escapeHtml(r.roleName)}</td>
+          <td>${escapeHtml(r.shiftName)}</td>
+          <td class="num-col">
+            ${r.record
+              ? `<strong>${r.record.availableCount}</strong>`
+              : renderStatusBadge('Not recorded')}
+          </td>
+          <td>${r.record ? escapeHtml(formatShortHospitalTime(r.record.updatedAtUtc)) : '-'}</td>
+          <td>
+            <button type="button" class="btn btn-sm btn-secondary stf-edit-btn"
+              data-dept="${escapeHtml(r.departmentId)}"
+              data-role="${escapeHtml(r.roleId)}"
+              data-shift="${escapeHtml(r.shiftId)}"
+              aria-expanded="${isEditingThis}">
+              ${btnLabel}
+            </button>
+          </td>
+        </tr>
+      `);
+
+      if (isEditingThis) {
+        rowsHtml.push(`
+          <tr class="inline-panel-row" data-inline-for="${escapeHtml(`${r.departmentId}/${r.roleId}/${r.shiftId}`)}">
+            <td colspan="5" class="inline-panel-cell">
+              <div class="inline-panel">${this._renderEditor(vm)}</div>
+            </td>
+          </tr>
+        `);
+      }
+    }
+
     return `
       <div class="table-wrap" role="region" aria-label="Staffing level table" tabindex="0">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Department</th>
               <th>Role</th>
               <th>Shift</th>
-              <th>Available Count</th>
-              <th>Last Updated</th>
+              <th class="num-col">Available Count</th>
+              <th>Last Updated (ICT)</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            ${vm.rows.map((r) => `
-              <tr>
-                <td>${escapeHtml(r.departmentName)} (${escapeHtml(r.departmentId)})</td>
-                <td>${escapeHtml(r.roleName)}</td>
-                <td>${escapeHtml(r.shiftName)}</td>
-                <td>
-                  ${r.record
-                    ? `<strong class="count-val">${r.record.availableCount}</strong> (v${r.record.version})`
-                    : '<span class="badge badge-unknown">? Not recorded</span>'}
-                </td>
-                <td>${r.record ? escapeHtml(formatHospitalTime(r.record.updatedAtUtc)) : '-'}</td>
-                <td>
-                  <button type="button" class="btn btn-sm btn-secondary stf-edit-btn"
-                    data-dept="${escapeHtml(r.departmentId)}"
-                    data-role="${escapeHtml(r.roleId)}"
-                    data-shift="${escapeHtml(r.shiftId)}">
-                    ${vm.canEdit ? 'Update count' : 'Attempt update'}
-                  </button>
-                </td>
-              </tr>
-            `).join('')}
+            ${rowsHtml.join('')}
           </tbody>
         </table>
       </div>
@@ -114,6 +167,11 @@ export class StaffingView {
     const slot = vm.editingSlot;
     const currentText = slot.record ? `${slot.record.availableCount} (v${slot.record.version})` : 'Not recorded (v0)';
     const expectedVersion = slot.record ? slot.record.version : 0;
+    const inputVal = vm.draftCount !== null && vm.draftCount !== undefined
+      ? vm.draftCount
+      : (slot.record ? String(slot.record.availableCount) : '');
+    const countInvalid = Boolean(vm.editorError);
+
     return `
       <div class="editor-card" role="region" aria-labelledby="stf-editor-heading">
         <div class="editor-header">
@@ -126,7 +184,7 @@ export class StaffingView {
           <input type="hidden" name="expectedVersion" value="${expectedVersion}">
           <div class="field">
             <label for="stf-count-input">Available staff count (non-negative whole number)</label>
-            <input id="stf-count-input" name="availableCount" type="text" inputmode="numeric" value="${slot.record ? slot.record.availableCount : ''}" placeholder="e.g., 8">
+            <input id="stf-count-input" name="availableCount" type="text" inputmode="numeric" value="${escapeHtml(inputVal)}"${countInvalid ? ' aria-invalid="true"' : ''} placeholder="e.g., 8">
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save staffing count</button>
@@ -150,6 +208,10 @@ export class StaffingView {
         }, this);
       });
     }
+    const clearBtn = this.rootEl.querySelector('#stf-clear-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => this.controller.loadStaffing({ departmentId: 'ALL', roleId: 'ALL', shiftId: 'ALL' }, this));
+    }
     const retry = this.rootEl.querySelector('#stf-retry-btn');
     if (retry) retry.addEventListener('click', () => this.controller.loadStaffing(vm.filter, this));
     this.rootEl.querySelectorAll('.stf-edit-btn').forEach((b) => {
@@ -172,5 +234,27 @@ export class StaffingView {
     }
     const cb = this.rootEl.querySelector('#stf-cancel-btn');
     if (cb) cb.addEventListener('click', () => this.controller.cancelEditor(this));
+    if (ef) {
+      ef.closest('.inline-panel')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.controller.cancelEditor(this);
+        }
+      });
+    }
+  }
+
+  _applyFocus(vm) {
+    const target = vm.focusTarget;
+    if (!target) return;
+    this.controller.state.focusTarget = null;
+    if (target === 'editor' || target === 'editorError') {
+      focusAndReveal(this.rootEl.querySelector('#stf-count-input'));
+    } else if (target.type === 'row') {
+      const btn = Array.from(this.rootEl.querySelectorAll('.stf-edit-btn')).find(
+        (b) => b.dataset.dept === target.departmentId && b.dataset.role === target.roleId && b.dataset.shift === target.shiftId
+      );
+      focusAndReveal(btn);
+    }
   }
 }
