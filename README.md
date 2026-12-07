@@ -1,4 +1,4 @@
-# Hospital Emergency Response — Milestone 2 Interactive Prototype
+# Hospital Emergency Response - Milestone 2 Interactive Prototype
 
 **Project:** Topic 4, Hospital Emergency Response  
 **Team:** SGS-Group2, Team 01 (Dao Hieu Phong / Andy, Tran Si Anh Khoi, Hoang Duc Anh Kiet)  
@@ -8,10 +8,10 @@
 
 ## 1. Running the Prototype
 
-### Option 1 — Direct Browser Launch (Recommended)
+### Option 1 - Direct Browser Launch (Recommended)
 Double-click `prototype/index.html` in any browser (works directly via `file://`, with all modules bundled into `js/app.bundle.js` so no local server is required).
 
-### Option 2 — Local HTTP Server & Automated ES6 Test Suite
+### Option 2 - Local HTTP Server & Automated ES6 Test Suite
 The modular ES6 source files (`js/model/*`, `js/controller/*`, `js/view/*`, `js/adapters/*`, `js/main.js`) and the automated test runner (`tests/test-runner.html`) require an HTTP server because `<script type="module">` is blocked over `file://`:
 
 #### PowerShell (Built-in on Windows, zero installs)

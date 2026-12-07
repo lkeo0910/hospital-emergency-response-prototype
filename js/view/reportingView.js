@@ -182,7 +182,7 @@ export class CustomiseView {
 
         ${vm.previewResult ? `
           <div class="detail-card" role="region" aria-label="Customised report preview">
-            <h3>Preview (${escapeHtml(draft.layout)} · ${escapeHtml(draft.period)} — unsaved until saved)</h3>
+            <h3>Preview (${escapeHtml(draft.layout)} · ${escapeHtml(draft.period)} - unsaved until saved)</h3>
             <div class="kpi-grid">
               ${vm.previewResult.visuals.map((v) => `
                 <div class="kpi-card">

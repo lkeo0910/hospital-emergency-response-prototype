@@ -1,6 +1,5 @@
-:root {
-  --font-serif: 'Lora', Georgia, "Times New Roman", serif;
-  --font-sans: 'Open Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+﻿:root {
+  --font-sans: "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   --bg-canvas: #F5F7F8;
   --bg-surface: #FFFFFF;
@@ -64,8 +63,8 @@ body {
   font-size: 15px;
 }
 
-button, input, select, textarea {
-  font-family: inherit;
+button, input, select, textarea, h1, h2, h3, h4, h5, h6, table, th, td, legend, label, code {
+  font-family: var(--font-sans);
 }
 
 a {
@@ -107,17 +106,10 @@ a:hover {
 
 .brand-title {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.2rem;
-  font-weight: 700;
+  font-weight: 600;
   color: #FFFFFF;
-  letter-spacing: -0.01em;
-}
-
-.brand-sub {
-  margin: 2px 0 0;
-  font-size: 0.82rem;
-  color: rgba(255, 255, 255, 0.94);
 }
 
 .user-pill {
@@ -241,19 +233,10 @@ a:hover {
 }
 .panel-header h2 {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-heading);
-}
-.panel-header h2::after {
-  content: "";
-  display: block;
-  width: 32px;
-  height: 3px;
-  background: var(--teal);
-  margin-top: 6px;
-  border-radius: 2px;
 }
 .subtitle {
   margin: 6px 0 0;
@@ -437,9 +420,9 @@ a:hover {
 }
 .editor-header h3, .detail-card h3 {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.06rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-heading);
 }
 .helper-text { margin: 4px 0 10px; font-size: 0.84rem; color: var(--text-muted); }
@@ -467,22 +450,20 @@ a:hover {
 }
 .kpi-card {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-top: 3px solid var(--teal);
+  border: 1px solid #DCE4E9;
   border-radius: 8px;
-  padding: 14px;
+  padding: 16px;
 }
 .kpi-stale {
-  border-color: #D97706;
-  border-top-color: #D97706;
-  background: #FFFCF0;
+  border: 1px solid #D97706;
+  background: #FFFBF0;
 }
 .kpi-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
 .kpi-cat { font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
-.kpi-card h3, .kpi-card h4 { margin: 0 0 6px; font-size: 0.98rem; color: var(--text-heading); }
+.kpi-card h3, .kpi-card h4 { margin: 0 0 6px; font-family: var(--font-sans); font-size: 0.98rem; font-weight: 600; color: var(--text-heading); }
 .kpi-value {
   margin: 0 0 6px;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.55rem;
   font-weight: 700;
   color: var(--text-heading);
@@ -538,7 +519,7 @@ a:hover {
 
 @media (max-width: 600px) {
   .topbar > div, .demo-header > div, .panel-header > div { min-width: 0; max-width: 100%; }
-  .brand-title, .brand-sub, .subtitle, .demo-note { overflow-wrap: anywhere; }
+  .brand-title, .subtitle, .demo-note { overflow-wrap: anywhere; }
   .container { padding: 10px 8px 24px; }
   .panel { padding: 10px; }
   .topbar { padding: 10px; }

@@ -27,7 +27,7 @@ export class StaffingView {
             <label for="stf-dept-filter">Department</label>
             <select id="stf-dept-filter" name="departmentId">
               <option value="ALL"${vm.filter.departmentId === 'ALL' ? ' selected' : ''}>All permitted departments</option>
-              ${vm.departments.map((d) => `<option value="${escapeHtml(d.id)}"${vm.filter.departmentId === d.id ? ' selected' : ''}>${escapeHtml(d.id)} — ${escapeHtml(d.name)}</option>`).join('')}
+              ${vm.departments.map((d) => `<option value="${escapeHtml(d.id)}"${vm.filter.departmentId === d.id ? ' selected' : ''}>${escapeHtml(d.id)} - ${escapeHtml(d.name)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
@@ -93,7 +93,7 @@ export class StaffingView {
                     ? `<strong class="count-val">${r.record.availableCount}</strong> (v${r.record.version})`
                     : '<span class="badge badge-unknown">? Not recorded</span>'}
                 </td>
-                <td>${r.record ? escapeHtml(formatHospitalTime(r.record.updatedAtUtc)) : '—'}</td>
+                <td>${r.record ? escapeHtml(formatHospitalTime(r.record.updatedAtUtc)) : '-'}</td>
                 <td>
                   <button type="button" class="btn btn-sm btn-secondary stf-edit-btn"
                     data-dept="${escapeHtml(r.departmentId)}"
@@ -117,7 +117,7 @@ export class StaffingView {
     return `
       <div class="editor-card" role="region" aria-labelledby="stf-editor-heading">
         <div class="editor-header">
-          <h3 id="stf-editor-heading">UC-06: Update Staffing Count — ${escapeHtml(slot.departmentId)} / ${escapeHtml(slot.roleId)} / ${escapeHtml(slot.shiftId)}</h3>
+          <h3 id="stf-editor-heading">UC-06: Update Staffing Count - ${escapeHtml(slot.departmentId)} / ${escapeHtml(slot.roleId)} / ${escapeHtml(slot.shiftId)}</h3>
           <span class="meta-chip">Current: ${escapeHtml(currentText)}</span>
         </div>
         ${vm.editorError ? `<div class="alert alert-error" role="alert"><strong>Update rejected${vm.editorField ? ` (${escapeHtml(vm.editorField)})` : ''}:</strong> ${escapeHtml(vm.editorError)}</div>` : ''}

@@ -65,7 +65,7 @@ export function renderStatusBadge(status) {
     'Under maintenance': { cls: 'badge-warning', icon: '⚙' },
     'Out of service': { cls: 'badge-danger', icon: '✕' },
     'Unavailable': { cls: 'badge-danger', icon: '✕' },
-    'Cancelled': { cls: 'badge-neutral', icon: '—' },
+    'Cancelled': { cls: 'badge-neutral', icon: '-' },
     'Discharged': { cls: 'badge-neutral', icon: '✓' },
     'Unknown': { cls: 'badge-unknown', icon: '?' },
   };

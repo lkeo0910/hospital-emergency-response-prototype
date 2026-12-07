@@ -236,7 +236,7 @@ export class SyncView {
             <h3>Security &amp; Failure Log (Separate from Committed Audit, ${vm.failureLogs.length})</h3>
             ${vm.failureLogs.length === 0 ? '<p class="helper-text">No security denials, validation rejections, or failures logged.</p>' : `
               <ul class="compact-list">
-                ${vm.failureLogs.map((l) => `<li><strong>[${escapeHtml(l.category)}]</strong> ${escapeHtml(l.target)} — ${escapeHtml(l.detail)}</li>`).join('')}
+                ${vm.failureLogs.map((l) => `<li><strong>[${escapeHtml(l.category)}]</strong> ${escapeHtml(l.target)} - ${escapeHtml(l.detail)}</li>`).join('')}
               </ul>
             `}
           </div>

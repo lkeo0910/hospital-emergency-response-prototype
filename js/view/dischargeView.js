@@ -34,7 +34,7 @@ export class DischargeView {
             <label for="dis-ward-filter">Ward</label>
             <select id="dis-ward-filter" name="wardId">
               <option value="ALL"${vm.filter.wardId === 'ALL' ? ' selected' : ''}>All permitted wards</option>
-              ${vm.wards.map((w) => `<option value="${escapeHtml(w.id)}"${vm.filter.wardId === w.id ? ' selected' : ''}>${escapeHtml(w.id)} — ${escapeHtml(w.name)}</option>`).join('')}
+              ${vm.wards.map((w) => `<option value="${escapeHtml(w.id)}"${vm.filter.wardId === w.id ? ' selected' : ''}>${escapeHtml(w.id)} - ${escapeHtml(w.name)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
@@ -93,8 +93,8 @@ export class DischargeView {
                 <td>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</td>
                 <td>${renderStatusBadge(s.dischargeStatus)}</td>
                 <td>${escapeHtml(formatHospitalTime(s.admissionAtUtc))}</td>
-                <td>${s.plannedAtUtc ? escapeHtml(formatHospitalTime(s.plannedAtUtc)) : '—'}</td>
-                <td>${s.actualAtUtc ? escapeHtml(formatHospitalTime(s.actualAtUtc)) : '—'}</td>
+                <td>${s.plannedAtUtc ? escapeHtml(formatHospitalTime(s.plannedAtUtc)) : '-'}</td>
+                <td>${s.actualAtUtc ? escapeHtml(formatHospitalTime(s.actualAtUtc)) : '-'}</td>
                 <td class="btn-group">
                   <button type="button" class="btn btn-sm btn-ghost dis-view-btn" data-stay-id="${escapeHtml(s.stayId)}">Details</button>
                   <button type="button" class="btn btn-sm btn-secondary dis-edit-btn" data-stay-id="${escapeHtml(s.stayId)}">${vm.canEdit ? 'Edit' : 'Attempt edit'}</button>
@@ -111,7 +111,7 @@ export class DischargeView {
     const s = vm.inspectedStay;
     return `
       <div class="detail-card" role="region" aria-labelledby="stay-detail-heading">
-        <h3 id="stay-detail-heading">Stay Details — ${escapeHtml(s.stayId)}</h3>
+        <h3 id="stay-detail-heading">Stay Details - ${escapeHtml(s.stayId)}</h3>
         <dl class="kv-grid">
           <div><dt>Ward &amp; Linked Bed</dt><dd>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</dd></div>
           <div><dt>Discharge Status</dt><dd>${renderStatusBadge(s.dischargeStatus)}</dd></div>
@@ -129,7 +129,7 @@ export class DischargeView {
     return `
       <div class="editor-card" role="region" aria-labelledby="dis-editor-heading">
         <div class="editor-header">
-          <h3 id="dis-editor-heading">UC-04: Update Discharge — ${escapeHtml(s.stayId)} (${escapeHtml(s.wardId)})</h3>
+          <h3 id="dis-editor-heading">UC-04: Update Discharge - ${escapeHtml(s.stayId)} (${escapeHtml(s.wardId)})</h3>
           <span class="meta-chip">Current: ${escapeHtml(s.dischargeStatus)} · v${s.version}</span>
         </div>
         <p class="helper-text">Read-only Admission: <strong>${escapeHtml(formatHospitalTime(s.admissionAtUtc))}</strong>. Overdue planned times remain valid; actual departure requires Discharged status and must be between admission and current time.</p>

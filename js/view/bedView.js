@@ -32,7 +32,7 @@ export class BedView {
             <label for="bed-ward-filter">Ward</label>
             <select id="bed-ward-filter" name="wardId">
               <option value="ALL"${vm.filter.wardId === 'ALL' ? ' selected' : ''}>All permitted wards</option>
-              ${vm.wards.map((w) => `<option value="${escapeHtml(w.id)}"${vm.filter.wardId === w.id ? ' selected' : ''}>${escapeHtml(w.id)} — ${escapeHtml(w.name)}</option>`).join('')}
+              ${vm.wards.map((w) => `<option value="${escapeHtml(w.id)}"${vm.filter.wardId === w.id ? ' selected' : ''}>${escapeHtml(w.id)} - ${escapeHtml(w.name)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
@@ -126,7 +126,7 @@ export class BedView {
     return `
       <div class="editor-card" role="region" aria-labelledby="bed-editor-heading">
         <div class="editor-header">
-          <h3 id="bed-editor-heading">UC-02: Update Bed Status — ${escapeHtml(b.bedId)} (${escapeHtml(b.wardId)})</h3>
+          <h3 id="bed-editor-heading">UC-02: Update Bed Status - ${escapeHtml(b.bedId)} (${escapeHtml(b.wardId)})</h3>
           <span class="meta-chip">Current: ${escapeHtml(b.status)} · v${b.version}</span>
         </div>
         <p class="helper-text">Proposed rules (Section 3.1.5, awaiting hospital validation): Ready ↔ Occupied/Out of service; Occupied → Cleaning only; Cleaning → Ready/Out of service; Out of service → Cleaning.</p>

@@ -111,7 +111,7 @@ export class EquipmentView {
     return `
       <div class="editor-card" role="region" aria-labelledby="eq-editor-heading">
         <div class="editor-header">
-          <h3 id="eq-editor-heading">UC-08: Update Equipment — ${escapeHtml(e.equipmentId)} (${escapeHtml(e.typeId)})</h3>
+          <h3 id="eq-editor-heading">UC-08: Update Equipment - ${escapeHtml(e.equipmentId)} (${escapeHtml(e.typeId)})</h3>
           <span class="meta-chip">Current: ${escapeHtml(e.condition)} / ${escapeHtml(e.availability)} · v${e.version}</span>
         </div>
         <p class="helper-text">Proposed rules (Section 3.4.5): Out of service cannot transition directly to Operational; Fault reported/Under maintenance/Out of service must remain Unavailable.</p>
@@ -122,7 +122,7 @@ export class EquipmentView {
           <div class="field">
             <label for="eq-location">Location</label>
             <select id="eq-location" name="locationId">
-              ${vm.locations.map((l) => `<option value="${escapeHtml(l.id)}"${e.locationId === l.id ? ' selected' : ''}>${escapeHtml(l.id)} — ${escapeHtml(l.name)}</option>`).join('')}
+              ${vm.locations.map((l) => `<option value="${escapeHtml(l.id)}"${e.locationId === l.id ? ' selected' : ''}>${escapeHtml(l.id)} - ${escapeHtml(l.name)}</option>`).join('')}
               <option value="LOC-UNKNOWN">LOC-UNKNOWN (Invalid test location)</option>
             </select>
           </div>
