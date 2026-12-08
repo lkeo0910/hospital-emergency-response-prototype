@@ -9,6 +9,7 @@ import {
   focusAndReveal,
   formatShortHospitalTime,
   renderBanner,
+  renderIconSvg,
   renderStatusBadge,
 } from './uiHelpers.js';
 
@@ -27,7 +28,7 @@ export class BedView {
             <h2 id="f01-heading">F01: Bed Availability (UC-01 / UC-02)</h2>
             <p class="subtitle">Permitted wards: <strong>${escapeHtml(scopeText)}</strong> · Only <strong>Ready</strong> beds count as available · All times ICT (UTC+7) · <em>${escapeHtml(vm.freshnessThresholdNote)}</em></p>
           </div>
-          <div class="metric-pill" aria-label="Available Ready beds count">
+          <div class="metric-pill" role="status" aria-atomic="true" aria-label="Available Ready beds count">
             Available (Ready): <strong>${vm.availableCount}</strong>
           </div>
         </div>
@@ -66,7 +67,7 @@ export class BedView {
 
   _renderBody(vm) {
     if (vm.loading) {
-      return `<div class="state-box" role="status" aria-live="polite">Loading bed availability records...</div>`;
+      return `<div class="state-box state-loading" role="status" aria-live="polite">Loading bed availability records...</div>`;
     }
     if (vm.error) {
       return `
@@ -105,9 +106,9 @@ export class BedView {
             ${vm.items.map((b) => {
               const isUnknown = b.freshnessState === 'unknown' || !b.updatedAtUtc;
               const freshnessHtml = isUnknown
-                ? '<span class="badge badge-unknown"><span class="badge-icon" aria-hidden="true">?</span><span>Unknown update time</span></span>'
+                ? `<span class="badge badge-unknown"><span class="badge-icon" aria-hidden="true">${renderIconSvg('help-circle')}</span><span>Unknown update time</span></span>`
                 : b.freshnessState === 'stale'
-                  ? `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div><div><span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">▲</span><span>Stale data</span></span></div>`
+                  ? `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div><div><span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">${renderIconSvg('alert')}</span><span>Stale data</span></span></div>`
                   : `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div>`;
 
               const inlineRow = activeEditId === b.bedId

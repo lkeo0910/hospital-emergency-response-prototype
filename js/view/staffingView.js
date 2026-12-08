@@ -65,7 +65,7 @@ export class StaffingView {
   }
 
   _renderBody(vm) {
-    if (vm.loading) return `<div class="state-box" role="status">Loading staffing counts...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Loading staffing counts...</div>`;
     if (vm.error) {
       return `
         <div class="state-box state-error" role="alert">

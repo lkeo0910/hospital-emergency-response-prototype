@@ -61,7 +61,7 @@ export class DischargeView {
   }
 
   _renderBody(vm) {
-    if (vm.loading) return `<div class="state-box" role="status">Loading permitted discharge records...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Loading permitted discharge records...</div>`;
     if (vm.error) {
       return `
         <div class="state-box state-error" role="alert">

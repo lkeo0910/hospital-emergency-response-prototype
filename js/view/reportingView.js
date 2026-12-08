@@ -8,6 +8,7 @@ import {
   formatHospitalTime,
   formatShortHospitalTime,
   renderBanner,
+  renderIconSvg,
 } from './uiHelpers.js';
 
 export class DashboardView {
@@ -62,7 +63,7 @@ export class DashboardView {
   }
 
   _renderBody(vm) {
-    if (vm.loading) return `<div class="state-box" role="status">Requesting authorised Power BI visualisations...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Requesting authorised Power BI visualisations...</div>`;
     if (vm.dashboardError) {
       return `
         <div class="state-box state-error" role="alert">
@@ -84,18 +85,24 @@ export class DashboardView {
 
     const selectedId = vm.selectedVisualDetail?.id || null;
     return `
-      ${res.isStale ? '<div class="alert alert-warning" role="status">▲ <strong>Stale dashboard data:</strong> One or more resource categories exceed the proposed 60-second freshness target (NFR-03).</div>' : ''}
+      ${res.isStale ? `<div class="alert alert-warning" role="status">${renderIconSvg('alert', 'inline-svg')}<strong>Stale dashboard data:</strong> One or more resource categories exceed the proposed 60-second freshness target (NFR-03).</div>` : ''}
       <div class="kpi-grid">
         ${res.visuals.map((v) => {
           const isSelected = selectedId === v.id;
+          const pct = v.displayFormat === 'count-across-slots'
+            ? (v.value > 0 ? 100 : 0)
+            : (v.total > 0 ? Math.min(100, Math.round((v.value / v.total) * 100)) : 0);
           return `
             <article class="kpi-card ${v.isStale ? 'kpi-stale' : ''}${isSelected ? ' kpi-card-expanded' : ''}">
               <div class="kpi-top">
                 <span class="kpi-cat">${escapeHtml(v.category)}</span>
-                ${v.isStale ? '<span class="badge badge-warning">▲ Stale (&gt;60s)</span>' : '<span class="badge badge-ready">✓ Fresh</span>'}
+                ${v.isStale
+                  ? `<span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">${renderIconSvg('alert')}</span><span>Stale (&gt;60s)</span></span>`
+                  : `<span class="badge badge-ready"><span class="badge-icon" aria-hidden="true">${renderIconSvg('check')}</span><span>Fresh</span></span>`}
               </div>
               <h3>${escapeHtml(v.title)}</h3>
               ${this._formatKpiValue(v)}
+              <div class="kpi-bar-track" aria-hidden="true"><div class="kpi-bar-fill" style="width: ${pct}%;"></div></div>
               <p class="kpi-time">Updated: ${escapeHtml(formatShortHospitalTime(v.updatedAtUtc))}</p>
               <button type="button" class="btn btn-sm btn-ghost dash-detail-btn" data-vis-id="${escapeHtml(v.id)}" aria-expanded="${isSelected ? 'true' : 'false'}">${isSelected ? 'Hide details' : 'Inspect metric'}</button>
               ${isSelected ? `

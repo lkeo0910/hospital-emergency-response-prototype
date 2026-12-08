@@ -69,7 +69,7 @@ export class EquipmentView {
   }
 
   _renderBody(vm, typeMap, locMap) {
-    if (vm.loading) return `<div class="state-box" role="status">Loading equipment records...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Loading equipment records...</div>`;
     if (vm.error) {
       return `
         <div class="state-box state-error" role="alert">

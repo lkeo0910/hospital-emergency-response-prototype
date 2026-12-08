@@ -3266,28 +3266,48 @@ function localInputToUtcIso(localVal) {
   return d.toISOString();
 }
 
+const ICONS = Object.freeze({
+  'dot': '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"></circle>',
+  'check': '<path d="M20 6 9 17l-5-5"></path>',
+  'check-circle': '<circle cx="12" cy="12" r="9"></circle><path d="m9 12 2 2 4-4"></path>',
+  'square': '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"></rect>',
+  'play': '<polygon points="7 5 19 12 7 19 7 5" fill="currentColor" stroke="none"></polygon>',
+  'diamond': '<rect x="7" y="7" width="10" height="10" rx="1" transform="rotate(45 12 12)"></rect>',
+  'clock': '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>',
+  'alert': '<path d="M10.3 3.9 1.8 18.1A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.9L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path>',
+  'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 1 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"></path>',
+  'x-circle': '<circle cx="12" cy="12" r="9"></circle><path d="m15 9-6 6M9 9l6 6"></path>',
+  'minus-circle': '<circle cx="12" cy="12" r="9"></circle><path d="M8 12h8"></path>',
+  'help-circle': '<circle cx="12" cy="12" r="9"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path>',
+});
+
+function renderIconSvg(name, cls = 'badge-svg') {
+  const body = ICONS[name] || ICONS.dot;
+  return `<svg class="${escapeHtml(cls)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
 function renderStatusBadge(status, extraClass = '') {
   const map = {
-    'Ready': { cls: 'badge-ready', icon: '●' },
-    'Available': { cls: 'badge-ready', icon: '●' },
-    'Operational': { cls: 'badge-ready', icon: '✓' },
-    'Occupied': { cls: 'badge-occupied', icon: '■' },
-    'In use': { cls: 'badge-occupied', icon: '■' },
-    'In progress': { cls: 'badge-progress', icon: '▶' },
-    'Cleaning': { cls: 'badge-cleaning', icon: '◆' },
-    'Planned': { cls: 'badge-cleaning', icon: '◔' },
-    'Fault reported': { cls: 'badge-warning', icon: '▲' },
-    'Under maintenance': { cls: 'badge-warning', icon: '⚙' },
-    'Out of service': { cls: 'badge-danger', icon: '✕' },
-    'Unavailable': { cls: 'badge-danger', icon: '✕' },
-    'Cancelled': { cls: 'badge-neutral', icon: '-' },
-    'Discharged': { cls: 'badge-neutral', icon: '✓' },
-    'Unknown': { cls: 'badge-unknown', icon: '?' },
-    'Not recorded': { cls: 'badge-unknown', icon: '?' },
+    'Ready': { cls: 'badge-ready', icon: 'check-circle' },
+    'Available': { cls: 'badge-ready', icon: 'check-circle' },
+    'Operational': { cls: 'badge-ready', icon: 'check' },
+    'Occupied': { cls: 'badge-occupied', icon: 'square' },
+    'In use': { cls: 'badge-occupied', icon: 'square' },
+    'In progress': { cls: 'badge-progress', icon: 'play' },
+    'Cleaning': { cls: 'badge-cleaning', icon: 'diamond' },
+    'Planned': { cls: 'badge-cleaning', icon: 'clock' },
+    'Fault reported': { cls: 'badge-warning', icon: 'alert' },
+    'Under maintenance': { cls: 'badge-warning', icon: 'wrench' },
+    'Out of service': { cls: 'badge-danger', icon: 'x-circle' },
+    'Unavailable': { cls: 'badge-danger', icon: 'x-circle' },
+    'Cancelled': { cls: 'badge-neutral', icon: 'minus-circle' },
+    'Discharged': { cls: 'badge-neutral', icon: 'check' },
+    'Unknown': { cls: 'badge-unknown', icon: 'help-circle' },
+    'Not recorded': { cls: 'badge-unknown', icon: 'help-circle' },
   };
-  const cfg = map[status] || { cls: 'badge-neutral', icon: '•' };
+  const cfg = map[status] || { cls: 'badge-neutral', icon: 'dot' };
   const clsAttr = extraClass ? `${cfg.cls} ${extraClass}` : cfg.cls;
-  return `<span class="badge ${clsAttr}"><span class="badge-icon" aria-hidden="true">${cfg.icon}</span><span>${escapeHtml(status)}</span></span>`;
+  return `<span class="badge ${clsAttr}"><span class="badge-icon" aria-hidden="true">${renderIconSvg(cfg.icon)}</span><span>${escapeHtml(status)}</span></span>`;
 }
 
 function renderBanner(banner) {
@@ -3323,7 +3343,7 @@ class BedView {
             <h2 id="f01-heading">F01: Bed Availability (UC-01 / UC-02)</h2>
             <p class="subtitle">Permitted wards: <strong>${escapeHtml(scopeText)}</strong> · Only <strong>Ready</strong> beds count as available · All times ICT (UTC+7) · <em>${escapeHtml(vm.freshnessThresholdNote)}</em></p>
           </div>
-          <div class="metric-pill" aria-label="Available Ready beds count">
+          <div class="metric-pill" role="status" aria-atomic="true" aria-label="Available Ready beds count">
             Available (Ready): <strong>${vm.availableCount}</strong>
           </div>
         </div>
@@ -3362,7 +3382,7 @@ class BedView {
 
   _renderBody(vm) {
     if (vm.loading) {
-      return `<div class="state-box" role="status" aria-live="polite">Loading bed availability records...</div>`;
+      return `<div class="state-box state-loading" role="status" aria-live="polite">Loading bed availability records...</div>`;
     }
     if (vm.error) {
       return `
@@ -3401,9 +3421,9 @@ class BedView {
             ${vm.items.map((b) => {
               const isUnknown = b.freshnessState === 'unknown' || !b.updatedAtUtc;
               const freshnessHtml = isUnknown
-                ? '<span class="badge badge-unknown"><span class="badge-icon" aria-hidden="true">?</span><span>Unknown update time</span></span>'
+                ? `<span class="badge badge-unknown"><span class="badge-icon" aria-hidden="true">${renderIconSvg('help-circle')}</span><span>Unknown update time</span></span>`
                 : b.freshnessState === 'stale'
-                  ? `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div><div><span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">▲</span><span>Stale data</span></span></div>`
+                  ? `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div><div><span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">${renderIconSvg('alert')}</span><span>Stale data</span></span></div>`
                   : `<div>${escapeHtml(formatShortHospitalTime(b.updatedAtUtc))}</div>`;
 
               const inlineRow = activeEditId === b.bedId
@@ -3598,7 +3618,7 @@ class DischargeView {
   }
 
   _renderBody(vm) {
-    if (vm.loading) return `<div class="state-box" role="status">Loading permitted discharge records...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Loading permitted discharge records...</div>`;
     if (vm.error) {
       return `
         <div class="state-box state-error" role="alert">
@@ -3912,7 +3932,7 @@ class StaffingView {
   }
 
   _renderBody(vm) {
-    if (vm.loading) return `<div class="state-box" role="status">Loading staffing counts...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Loading staffing counts...</div>`;
     if (vm.error) {
       return `
         <div class="state-box state-error" role="alert">
@@ -4170,7 +4190,7 @@ class EquipmentView {
   }
 
   _renderBody(vm, typeMap, locMap) {
-    if (vm.loading) return `<div class="state-box" role="status">Loading equipment records...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Loading equipment records...</div>`;
     if (vm.error) {
       return `
         <div class="state-box state-error" role="alert">
@@ -4442,7 +4462,7 @@ class DashboardView {
   }
 
   _renderBody(vm) {
-    if (vm.loading) return `<div class="state-box" role="status">Requesting authorised Power BI visualisations...</div>`;
+    if (vm.loading) return `<div class="state-box state-loading" role="status">Requesting authorised Power BI visualisations...</div>`;
     if (vm.dashboardError) {
       return `
         <div class="state-box state-error" role="alert">
@@ -4464,18 +4484,24 @@ class DashboardView {
 
     const selectedId = vm.selectedVisualDetail?.id || null;
     return `
-      ${res.isStale ? '<div class="alert alert-warning" role="status">▲ <strong>Stale dashboard data:</strong> One or more resource categories exceed the proposed 60-second freshness target (NFR-03).</div>' : ''}
+      ${res.isStale ? `<div class="alert alert-warning" role="status">${renderIconSvg('alert', 'inline-svg')}<strong>Stale dashboard data:</strong> One or more resource categories exceed the proposed 60-second freshness target (NFR-03).</div>` : ''}
       <div class="kpi-grid">
         ${res.visuals.map((v) => {
           const isSelected = selectedId === v.id;
+          const pct = v.displayFormat === 'count-across-slots'
+            ? (v.value > 0 ? 100 : 0)
+            : (v.total > 0 ? Math.min(100, Math.round((v.value / v.total) * 100)) : 0);
           return `
             <article class="kpi-card ${v.isStale ? 'kpi-stale' : ''}${isSelected ? ' kpi-card-expanded' : ''}">
               <div class="kpi-top">
                 <span class="kpi-cat">${escapeHtml(v.category)}</span>
-                ${v.isStale ? '<span class="badge badge-warning">▲ Stale (&gt;60s)</span>' : '<span class="badge badge-ready">✓ Fresh</span>'}
+                ${v.isStale
+                  ? `<span class="badge badge-warning"><span class="badge-icon" aria-hidden="true">${renderIconSvg('alert')}</span><span>Stale (&gt;60s)</span></span>`
+                  : `<span class="badge badge-ready"><span class="badge-icon" aria-hidden="true">${renderIconSvg('check')}</span><span>Fresh</span></span>`}
               </div>
               <h3>${escapeHtml(v.title)}</h3>
               ${this._formatKpiValue(v)}
+              <div class="kpi-bar-track" aria-hidden="true"><div class="kpi-bar-fill" style="width: ${pct}%;"></div></div>
               <p class="kpi-time">Updated: ${escapeHtml(formatShortHospitalTime(v.updatedAtUtc))}</p>
               <button type="button" class="btn btn-sm btn-ghost dash-detail-btn" data-vis-id="${escapeHtml(v.id)}" aria-expanded="${isSelected ? 'true' : 'false'}">${isSelected ? 'Hide details' : 'Inspect metric'}</button>
               ${isSelected ? `
