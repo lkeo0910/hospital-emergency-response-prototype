@@ -125,7 +125,7 @@ export class BedView {
                   <td><strong>${escapeHtml(b.bedId)}</strong></td>
                   <td>${escapeHtml(b.wardId)}</td>
                   <td>${escapeHtml(b.category)}</td>
-                  <td>${renderStatusBadge(b.status)}</td>
+                  <td>${renderStatusBadge(b.status, 'badge-col-bed')}</td>
                   <td>${freshnessHtml}</td>
                   <td>v${b.version}</td>
                   <td>

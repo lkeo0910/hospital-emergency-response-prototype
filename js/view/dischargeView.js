@@ -114,7 +114,7 @@ export class DischargeView {
                 <tr>
                   <td><strong>${escapeHtml(s.stayId)}</strong></td>
                   <td>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</td>
-                  <td>${renderStatusBadge(s.dischargeStatus)}</td>
+                  <td>${renderStatusBadge(s.dischargeStatus, 'badge-col-discharge')}</td>
                   <td>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</td>
                   <td>${s.plannedAtUtc ? escapeHtml(formatShortHospitalTime(s.plannedAtUtc)) : '-'}</td>
                   <td>${s.actualAtUtc ? escapeHtml(formatShortHospitalTime(s.actualAtUtc)) : '-'}</td>
@@ -145,7 +145,7 @@ export class DischargeView {
         </div>
         <dl class="kv-grid">
           <div><dt>Ward &amp; Linked Bed</dt><dd>${escapeHtml(s.wardId)} / ${escapeHtml(s.bedId)}</dd></div>
-          <div><dt>Discharge Status</dt><dd>${renderStatusBadge(s.dischargeStatus)}</dd></div>
+          <div><dt>Discharge Status</dt><dd>${renderStatusBadge(s.dischargeStatus, 'badge-col-discharge')}</dd></div>
           <div><dt>Admission Time (ADT read-only, ICT)</dt><dd>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</dd></div>
           <div><dt>Planned Discharge (ICT)</dt><dd>${s.plannedAtUtc ? escapeHtml(formatShortHospitalTime(s.plannedAtUtc)) : 'Not set'}</dd></div>
           <div><dt>Actual Departure (ICT)</dt><dd>${s.actualAtUtc ? escapeHtml(formatShortHospitalTime(s.actualAtUtc)) : 'Not departed'}</dd></div>

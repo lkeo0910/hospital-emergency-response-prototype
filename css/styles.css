@@ -131,37 +131,52 @@ a:hover {
 }
 
 .main-nav {
+  width: 100%;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);
   padding: 8px 20px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
 .nav-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   font-family: var(--font-sans);
-  background: transparent;
+  background: #F8FAFC;
   color: var(--text-main);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 7px 12px;
+  padding: 8px 10px;
+  min-height: 38px;
   font-size: 0.86rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .nav-btn:hover {
   background: var(--teal-soft);
   color: var(--teal);
+  border-color: var(--teal);
 }
 .nav-btn.active {
   background: var(--teal);
   color: #FFFFFF;
+  border-color: var(--teal);
 }
 .nav-btn.active:hover {
   background: var(--teal-hover);
   color: #FFFFFF;
+  border-color: var(--teal-hover);
+}
+@media (max-width: 899px) {
+  .main-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .container {
@@ -422,6 +437,12 @@ a:hover {
 }
 .badge-col-availability {
   min-width: 118px;
+}
+.badge-col-bed {
+  min-width: 136px;
+}
+.badge-col-discharge {
+  min-width: 124px;
 }
 .code-muted {
   color: var(--text-muted);
@@ -751,7 +772,7 @@ a:hover {
   .topbar { padding: 10px; }
   .brand-title { font-size: 1rem; }
   .main-nav { padding: 8px 8px; gap: 4px; }
-  .nav-btn { font-size: 0.76rem; padding: 5px 8px; }
+  .nav-btn { font-size: 0.74rem; padding: 6px 6px; min-height: 36px; }
   .filter-bar, .form-grid, .kpi-grid, .two-col, .kv-grid, .demo-grid {
     grid-template-columns: 1fr;
   }
