@@ -197,6 +197,9 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
       demoPanel.render();
       navigate(activeRoute);
     },
+    onInspectOutOfScopeDischarge() {
+      app.controllers.discharge.inspectStay('ST-2003', views.discharges);
+    },
   });
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {

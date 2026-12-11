@@ -235,6 +235,14 @@ a:hover {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
 }
+.demo-action-field .field-label {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text-label);
+}
+.demo-action-field .demo-note {
+  margin-top: 2px;
+}
 .demo-toggles {
   grid-column: 1 / -1;
   display: flex;
@@ -349,6 +357,16 @@ a:hover {
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.1s ease;
 }
 .btn:active { transform: translateY(1px); }
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.btn:disabled:hover, .btn:disabled:active {
+  transform: none;
+  background: var(--bg-surface);
+  border-color: var(--border-input);
+  color: var(--text-heading);
+}
 .btn-sm { padding: 5px 10px; font-size: 0.8rem; min-height: 30px; }
 .btn-primary { background: var(--teal-hover); color: #FFFFFF; }
 .btn-primary:hover { background: var(--teal-dark); }

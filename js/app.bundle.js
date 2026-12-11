@@ -5264,7 +5264,7 @@ const TOGGLE_DEFS = {
 };
 
 class DemoPanelView {
-  constructor(rootEl, { simConfig, getSession, getRoute, onPersonaChange, onSimChange, onReset }) {
+  constructor(rootEl, { simConfig, getSession, getRoute, onPersonaChange, onSimChange, onReset, onInspectOutOfScopeDischarge }) {
     this.rootEl = rootEl;
     this.simConfig = simConfig;
     this.getSession = getSession;
@@ -5272,6 +5272,7 @@ class DemoPanelView {
     this.onPersonaChange = onPersonaChange;
     this.onSimChange = onSimChange;
     this.onReset = onReset;
+    this.onInspectOutOfScopeDischarge = onInspectOutOfScopeDischarge;
     this.collapsed = true;
   }
 
@@ -5279,6 +5280,8 @@ class DemoPanelView {
     const current = this.getSession();
     const route = this.getRoute();
     const scope = ROUTE_SCOPES[route] || ROUTE_SCOPES.beds;
+    const isDischarges = route === 'discharges';
+    const isAndyWardLead = current.userId === 'usr-ward-ed-icu';
 
     const bedFreshnessHtml = scope.selects.includes('bedFreshness') ? `
       <div class="field">
@@ -5300,6 +5303,22 @@ class DemoPanelView {
           <option value="retrieval-interrupted"${this.simConfig.syncScenario === 'retrieval-interrupted' ? ' selected' : ''}>Retrieval interrupted (FR-48)</option>
           <option value="commit-fail"${this.simConfig.syncScenario === 'commit-fail' ? ' selected' : ''}>Commit failure / rollback (FR-48)</option>
         </select>
+      </div>
+    ` : '';
+
+    const f02OutOfScopeHtml = isDischarges ? `
+      <div class="field demo-action-field">
+        <span class="field-label">UC-03 Out-of-scope check</span>
+        <div class="btn-group">
+          <button type="button" id="demo-f02-denied-btn" class="btn btn-sm btn-secondary"${isAndyWardLead ? '' : ' disabled'}>
+            Test out-of-scope discharge access
+          </button>
+        </div>
+        <span class="demo-note" id="demo-f02-denied-hint">
+          ${isAndyWardLead
+            ? 'Attempts to inspect General Ward (W-GEN) stay ST-2003 using Andy\'s active session.'
+            : 'Select Andy Ward Lead (ED &amp; ICU) to enable this out-of-scope access check.'}
+        </span>
       </div>
     ` : '';
 
@@ -5335,6 +5354,7 @@ class DemoPanelView {
             </div>
             ${bedFreshnessHtml}
             ${syncScenarioHtml}
+            ${f02OutOfScopeHtml}
             <div class="demo-toggles">
               ${togglesHtml}
             </div>
@@ -5369,6 +5389,15 @@ class DemoPanelView {
       syncSel.addEventListener('change', (e) => {
         this.simConfig.syncScenario = e.target.value;
         this.onSimChange();
+      });
+    }
+
+    const deniedBtn = this.rootEl.querySelector('#demo-f02-denied-btn');
+    if (deniedBtn && this.onInspectOutOfScopeDischarge) {
+      deniedBtn.addEventListener('click', () => {
+        if (!deniedBtn.disabled) {
+          this.onInspectOutOfScopeDischarge();
+        }
       });
     }
 
@@ -5546,6 +5575,9 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
       app.reset();
       demoPanel.render();
       navigate(activeRoute);
+    },
+    onInspectOutOfScopeDischarge() {
+      app.controllers.discharge.inspectStay('ST-2003', views.discharges);
     },
   });
 
