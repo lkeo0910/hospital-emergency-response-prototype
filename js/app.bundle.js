@@ -5309,16 +5309,16 @@ class DemoPanelView {
     const f02OutOfScopeHtml = isDischarges ? `
       <div class="field demo-action-field">
         <span class="field-label">UC-03 Out-of-scope check</span>
-        <div class="btn-group">
+        <div class="demo-action-row">
           <button type="button" id="demo-f02-denied-btn" class="btn btn-sm btn-secondary"${isAndyWardLead ? '' : ' disabled'}>
             Test out-of-scope discharge access
           </button>
+          <span class="demo-note" id="demo-f02-denied-hint">
+            ${isAndyWardLead
+              ? 'Attempts to inspect General Ward (W-GEN) stay ST-2003 using Andy\'s active session.'
+              : 'Select Andy Ward Lead (ED &amp; ICU) to enable this out-of-scope access check.'}
+          </span>
         </div>
-        <span class="demo-note" id="demo-f02-denied-hint">
-          ${isAndyWardLead
-            ? 'Attempts to inspect General Ward (W-GEN) stay ST-2003 using Andy\'s active session.'
-            : 'Select Andy Ward Lead (ED &amp; ICU) to enable this out-of-scope access check.'}
-        </span>
       </div>
     ` : '';
 

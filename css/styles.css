@@ -235,13 +235,26 @@ a:hover {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
 }
+.demo-action-field {
+  grid-column: 1 / -1;
+  padding-top: 4px;
+}
 .demo-action-field .field-label {
   font-size: 0.79rem;
   font-weight: 600;
   color: var(--text-label);
 }
+.demo-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
 .demo-action-field .demo-note {
-  margin-top: 2px;
+  display: inline;
+  margin-top: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
 }
 .demo-toggles {
   grid-column: 1 / -1;
