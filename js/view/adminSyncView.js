@@ -26,11 +26,11 @@ function getCategoryMeta(cat) {
 function renderLabeledCounts(s) {
   return `
     <div class="labeled-counts">
-      <span class="count-chip">Accepted: <strong>${s.acceptedCount}</strong></span>
-      <span class="count-chip">Skipped (duplicate): <strong>${s.duplicateCount}</strong></span>
-      <span class="count-chip">Rejected: <strong>${s.rejectedCount}</strong></span>
-      <span class="count-chip">Conflicts: <strong>${s.conflictCount}</strong></span>
-      <span class="count-chip">Failed: <strong>${s.failedCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.acceptedCount ? 'accepted' : 'zero'}">Accepted: <strong>${s.acceptedCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.duplicateCount ? 'duplicate' : 'zero'}">Skipped (duplicate): <strong>${s.duplicateCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.rejectedCount ? 'rejected' : 'zero'}">Rejected: <strong>${s.rejectedCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.conflictCount ? 'conflict' : 'zero'}">Conflicts: <strong>${s.conflictCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.failedCount ? 'failed' : 'zero'}">Failed: <strong>${s.failedCount}</strong></span>
     </div>
   `;
 }
@@ -238,6 +238,23 @@ export class AdminView {
 }
 
 export class SyncView {
+  renderRunDetails({ run, connection, conflicts, rejected }) {
+    const time = formatShortHospitalTime(run.completedAtUtc || run.startedAtUtc);
+    return `<tr><td colspan="6">
+      <section class="detail-card sync-history" aria-labelledby="run-title">
+        <h3 id="run-title" tabindex="-1">${escapeHtml(run.runId)} &middot; ${escapeHtml(run.status)}</h3>
+        <p>${escapeHtml(time)} ICT &middot; ${escapeHtml(connection?.name || 'Connection')} (${escapeHtml(run.connectionId)})</p>
+        ${renderLabeledCounts(run)}
+        ${run.errorMessage ? `<p><strong>Failure reason</strong> ${escapeHtml(run.errorMessage)}</p>` : ''}
+        ${conflicts.map(c => `<p><strong>Conflict &middot; ${escapeHtml(c.entityType)} ${escapeHtml(c.entityId)}.${escapeHtml(c.field)}</strong><br>
+          Incoming ${escapeHtml(c.incomingValue)} &middot; Local ${escapeHtml(c.currentValue)}<br>${escapeHtml(c.reason)}</p>`).join('')}
+        ${rejected.map(e => `<p><strong>Rejected &middot; ${escapeHtml(e.eventKey)}</strong><br>${escapeHtml(e.reason)}</p>`).join('')}
+        ${!conflicts.length && !rejected.length ? '<p>No event details recorded for this run.</p>' : ''}
+        <button type="button" class="btn btn-sm btn-ghost" id="close-run">Close</button>
+      </section>
+    </td></tr>`;
+  }
+
   constructor(rootEl, controller) {
     this.rootEl = rootEl;
     this.controller = controller;
@@ -302,9 +319,9 @@ export class SyncView {
           <h3>Recent Sync Run Summaries</h3>
           ${ov.summaries.length === 0 ? '<p class="helper-text">No sync runs executed yet in this session.</p>' : `
             <div class="table-wrap" role="region" aria-label="Recent sync run summaries" tabindex="0">
-              <table class="data-table">
+              <table class="data-table sync-runs">
                 <thead>
-                  <tr><th>Run</th><th>Status</th><th>Time</th><th>Outcome Counts</th><th>Last-Success Updated?</th></tr>
+                  <tr><th>Run</th><th>Status</th><th>Time</th><th>Outcome Counts</th><th>Last-Success Updated?</th><th>Details</th></tr>
                 </thead>
                 <tbody>
                   ${ov.summaries.slice(0, 5).map((s) => `
@@ -313,8 +330,12 @@ export class SyncView {
                       <td>${escapeHtml(s.status)}</td>
                       <td>${escapeHtml(formatShortHospitalTime(s.completedAtUtc || s.startedAtUtc))}</td>
                       <td>${renderLabeledCounts(s)}</td>
-                      <td>${s.lastSuccessUpdated ? 'Yes' : 'No (preserved)'}</td>
+                      <td data-label="Last success updated?">${s.lastSuccessUpdated ? 'Yes' : 'No (preserved)'}</td>
+                      <td><button type="button" class="btn btn-sm btn-secondary" data-sync-run="${escapeHtml(s.runId)}"
+                        aria-label="View details for ${escapeHtml(s.runId)}" aria-expanded="${vm.selectedRunId === s.runId}">View details</button></td>
                     </tr>
+                    ${vm.details?.run.runId === s.runId ? this.renderRunDetails(vm.details) : ''}
+
                   `).join('')}
                 </tbody>
               </table>
@@ -354,7 +375,7 @@ export class SyncView {
         </div>
 
         <div class="two-col">
-          <div class="detail-card">
+          <div class="detail-card sync-audit">
             <h3>Committed Audit Trail (${vm.audits.length} recent)</h3>
             ${vm.audits.length === 0 ? '<p class="helper-text">No committed updates yet.</p>' : `
               <ul class="compact-list">
@@ -362,7 +383,7 @@ export class SyncView {
               </ul>
             `}
           </div>
-          <div class="detail-card">
+          <div class="detail-card sync-failures">
             <h3>Security &amp; Failure Log (Separate from Committed Audit, ${vm.failureLogs.length})</h3>
             ${vm.failureLogs.length === 0 ? '<p class="helper-text">No security denials, validation rejections, or failures logged.</p>' : `
               <ul class="compact-list">
@@ -384,6 +405,17 @@ export class SyncView {
       </section>
     `;
 
+    this.rootEl.querySelectorAll('[data-sync-run]').forEach(button => {
+      button.addEventListener('click', () => {
+        this.controller.selectSyncRun(button.dataset.syncRun, this);
+        this.rootEl.querySelector('#run-title')?.focus();
+      });
+    });
+    this.rootEl.querySelector('#close-run')?.addEventListener('click', () => {
+      this.controller.selectSyncRun(null, this);
+      const buttons = this.rootEl.querySelectorAll('[data-sync-run]');
+      Array.from(buttons).find(button => button.dataset.syncRun === vm.selectedRunId)?.focus();
+    });
     const btn = this.rootEl.querySelector('#sync-start-btn');
     if (btn) btn.addEventListener('click', () => this.controller.startSync('CONN-HOSP-CORE', this));
 

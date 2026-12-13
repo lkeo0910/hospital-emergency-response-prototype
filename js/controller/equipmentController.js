@@ -10,6 +10,10 @@ export class EquipmentController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { typeId: 'ALL', locationId: 'ALL', condition: 'ALL' },
       loading: false,
@@ -32,7 +36,9 @@ export class EquipmentController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.equipmentService.queryEquipment(this.getSession(), this.state.filter);
       this.state.items = res.items;

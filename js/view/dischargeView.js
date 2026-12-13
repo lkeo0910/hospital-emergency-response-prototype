@@ -149,7 +149,7 @@ export class DischargeView {
           <div><dt>Admission Time (ADT read-only, ICT)</dt><dd>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</dd></div>
           <div><dt>Planned Discharge (ICT)</dt><dd>${s.plannedAtUtc ? escapeHtml(formatShortHospitalTime(s.plannedAtUtc)) : 'Not set'}</dd></div>
           <div><dt>Actual Departure (ICT)</dt><dd>${s.actualAtUtc ? escapeHtml(formatShortHospitalTime(s.actualAtUtc)) : 'Not departed'}</dd></div>
-          <div><dt>Version / Last Updated (ICT)</dt><dd>v${s.version} · ${escapeHtml(formatShortHospitalTime(s.updatedAtUtc))} by ${escapeHtml(s.updatedBy)}</dd></div>
+          <div class="stay-update"><dt>Version / Last Updated (ICT)</dt><dd>v${s.version} · ${escapeHtml(formatShortHospitalTime(s.updatedAtUtc))} by ${escapeHtml(s.updatedBy)}</dd></div>
         </dl>
       </div>
     `;

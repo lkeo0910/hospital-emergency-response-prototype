@@ -2312,7 +2312,6 @@ class SynchronisationService {
 /**
  * BedController handles UC-01 (View bed availability) and UC-02 (Update bed status).
  */
-
 class BedController {
   constructor({ bedService, refRepo, policy, getSession, simDelay }) {
     this.bedService = bedService;
@@ -2320,6 +2319,10 @@ class BedController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { wardId: 'ALL', category: 'ALL' },
       loading: false,
@@ -2344,7 +2347,9 @@ class BedController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.bedService.queryBeds(this.getSession(), this.state.filter);
       this.state.items = res.items;
@@ -2438,7 +2443,6 @@ class BedController {
 /**
  * DischargeController handles UC-03 (View discharge information) and UC-04 (Update discharge information).
  */
-
 class DischargeController {
   constructor({ dischargeService, refRepo, policy, getSession, simDelay }) {
     this.dischargeService = dischargeService;
@@ -2446,6 +2450,10 @@ class DischargeController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { wardId: 'ALL', period: 'ALL' },
       loading: false,
@@ -2470,7 +2478,9 @@ class DischargeController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.dischargeService.queryDischarges(this.getSession(), this.state.filter);
       this.state.items = res.items;
@@ -2590,7 +2600,6 @@ class DischargeController {
 /**
  * StaffingController handles UC-05 (View staffing levels) and UC-06 (Update staffing levels).
  */
-
 class StaffingController {
   constructor({ staffingService, refRepo, policy, getSession, simDelay }) {
     this.staffingService = staffingService;
@@ -2598,6 +2607,10 @@ class StaffingController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { departmentId: 'ALL', roleId: 'ALL', shiftId: 'ALL' },
       loading: false,
@@ -2620,7 +2633,9 @@ class StaffingController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.staffingService.queryStaffing(this.getSession(), this.state.filter);
       this.state.rows = res.rows;
@@ -2715,7 +2730,6 @@ class StaffingController {
 /**
  * EquipmentController handles UC-07 (View equipment availability) and UC-08 (Update equipment status).
  */
-
 class EquipmentController {
   constructor({ equipmentService, refRepo, policy, getSession, simDelay }) {
     this.equipmentService = equipmentService;
@@ -2723,6 +2737,10 @@ class EquipmentController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { typeId: 'ALL', locationId: 'ALL', condition: 'ALL' },
       loading: false,
@@ -2745,7 +2763,9 @@ class EquipmentController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.equipmentService.queryEquipment(this.getSession(), this.state.filter);
       this.state.items = res.items;
@@ -2835,6 +2855,10 @@ class ReportingController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { departmentId: 'ALL', period: '24h' },
       loading: false,
@@ -2861,7 +2885,9 @@ class ReportingController {
     this.state.focusTarget = null;
     view.render(this.getDashboardViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       this.state.dashboardResult = this.reportingService.getOperationalDashboard(this.getSession(), this.state.filter);
       this.state.loading = false;
@@ -3007,7 +3033,6 @@ class ReportingController {
  * AdminController handles UC-11 (Manage system knowledge-level data)
  * and UC-12 (Synchronise hospital system data) plus Audit/Failure log review.
  */
-
 class AdminController {
   constructor({ refAdminService, syncService, policy, getSession, store }) {
     this.refAdminService = refAdminService;
@@ -3015,6 +3040,10 @@ class AdminController {
     this.policy = policy;
     this.getSession = getSession;
     this.store = store;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.refState = {
       category: ReferenceCategory.WARD,
       items: [],
@@ -3029,6 +3058,7 @@ class AdminController {
     this.syncState = {
       overview: null,
       lastRun: null,
+      selectedRunId: null,
       banner: null,
       accessError: null,
       focusTarget: null,
@@ -3129,7 +3159,13 @@ class AdminController {
     view.render(this.getSyncViewModel());
   }
 
+  selectSyncRun(runId, view) {
+    this.syncState.selectedRunId = runId;
+    this.loadSync(view);
+  }
+
   startSync(connectionId, view) {
+    this.syncState.selectedRunId = null;
     this.syncState.banner = null;
     this.syncState.focusTarget = null;
     try {
@@ -3186,7 +3222,16 @@ class AdminController {
   }
 
   getSyncViewModel() {
+    const { overview, selectedRunId } = this.syncState;
+    const run = overview?.summaries.find(item => item.runId === selectedRunId);
+    const details = run ? {
+      run,
+      connection: overview.connections.find(item => item.connectionId === run.connectionId),
+      conflicts: overview.conflicts.filter(item => item.runId === selectedRunId),
+      rejected: overview.rejectedEvents.filter(item => item.runId === selectedRunId),
+    } : null;
     return {
+      details,
       ...this.syncState,
       session: this.getSession(),
       audits: this.policy.hasCapability(this.getSession(), 'audit:view') ? [...this.store.audits].slice(0, 15) : [],
@@ -3568,7 +3613,6 @@ class BedView {
 /**
  * DischargeView renders F02 Discharge Information (UC-03 & UC-04).
  */
-
 class DischargeView {
   constructor(rootEl, controller) {
     this.rootEl = rootEl;
@@ -3706,7 +3750,7 @@ class DischargeView {
           <div><dt>Admission Time (ADT read-only, ICT)</dt><dd>${escapeHtml(formatShortHospitalTime(s.admissionAtUtc))}</dd></div>
           <div><dt>Planned Discharge (ICT)</dt><dd>${s.plannedAtUtc ? escapeHtml(formatShortHospitalTime(s.plannedAtUtc)) : 'Not set'}</dd></div>
           <div><dt>Actual Departure (ICT)</dt><dd>${s.actualAtUtc ? escapeHtml(formatShortHospitalTime(s.actualAtUtc)) : 'Not departed'}</dd></div>
-          <div><dt>Version / Last Updated (ICT)</dt><dd>v${s.version} · ${escapeHtml(formatShortHospitalTime(s.updatedAtUtc))} by ${escapeHtml(s.updatedBy)}</dd></div>
+          <div class="stay-update"><dt>Version / Last Updated (ICT)</dt><dd>v${s.version} · ${escapeHtml(formatShortHospitalTime(s.updatedAtUtc))} by ${escapeHtml(s.updatedBy)}</dd></div>
         </dl>
       </div>
     `;
@@ -4759,7 +4803,6 @@ class CustomiseView {
 /**
  * AdminView (UC-11) and SyncView (UC-12 + Audit/Failure Log inspection) for F06.
  */
-
 const CATEGORY_META = Object.freeze({
   Ward: { plural: 'Wards', singular: 'ward' },
   Department: { plural: 'Departments', singular: 'department' },
@@ -4776,11 +4819,11 @@ function getCategoryMeta(cat) {
 function renderLabeledCounts(s) {
   return `
     <div class="labeled-counts">
-      <span class="count-chip">Accepted: <strong>${s.acceptedCount}</strong></span>
-      <span class="count-chip">Skipped (duplicate): <strong>${s.duplicateCount}</strong></span>
-      <span class="count-chip">Rejected: <strong>${s.rejectedCount}</strong></span>
-      <span class="count-chip">Conflicts: <strong>${s.conflictCount}</strong></span>
-      <span class="count-chip">Failed: <strong>${s.failedCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.acceptedCount ? 'accepted' : 'zero'}">Accepted: <strong>${s.acceptedCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.duplicateCount ? 'duplicate' : 'zero'}">Skipped (duplicate): <strong>${s.duplicateCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.rejectedCount ? 'rejected' : 'zero'}">Rejected: <strong>${s.rejectedCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.conflictCount ? 'conflict' : 'zero'}">Conflicts: <strong>${s.conflictCount}</strong></span>
+      <span class="count-chip" data-outcome="${s.failedCount ? 'failed' : 'zero'}">Failed: <strong>${s.failedCount}</strong></span>
     </div>
   `;
 }
@@ -4988,6 +5031,23 @@ class AdminView {
 }
 
 class SyncView {
+  renderRunDetails({ run, connection, conflicts, rejected }) {
+    const time = formatShortHospitalTime(run.completedAtUtc || run.startedAtUtc);
+    return `<tr><td colspan="6">
+      <section class="detail-card sync-history" aria-labelledby="run-title">
+        <h3 id="run-title" tabindex="-1">${escapeHtml(run.runId)} &middot; ${escapeHtml(run.status)}</h3>
+        <p>${escapeHtml(time)} ICT &middot; ${escapeHtml(connection?.name || 'Connection')} (${escapeHtml(run.connectionId)})</p>
+        ${renderLabeledCounts(run)}
+        ${run.errorMessage ? `<p><strong>Failure reason</strong> ${escapeHtml(run.errorMessage)}</p>` : ''}
+        ${conflicts.map(c => `<p><strong>Conflict &middot; ${escapeHtml(c.entityType)} ${escapeHtml(c.entityId)}.${escapeHtml(c.field)}</strong><br>
+          Incoming ${escapeHtml(c.incomingValue)} &middot; Local ${escapeHtml(c.currentValue)}<br>${escapeHtml(c.reason)}</p>`).join('')}
+        ${rejected.map(e => `<p><strong>Rejected &middot; ${escapeHtml(e.eventKey)}</strong><br>${escapeHtml(e.reason)}</p>`).join('')}
+        ${!conflicts.length && !rejected.length ? '<p>No event details recorded for this run.</p>' : ''}
+        <button type="button" class="btn btn-sm btn-ghost" id="close-run">Close</button>
+      </section>
+    </td></tr>`;
+  }
+
   constructor(rootEl, controller) {
     this.rootEl = rootEl;
     this.controller = controller;
@@ -5052,9 +5112,9 @@ class SyncView {
           <h3>Recent Sync Run Summaries</h3>
           ${ov.summaries.length === 0 ? '<p class="helper-text">No sync runs executed yet in this session.</p>' : `
             <div class="table-wrap" role="region" aria-label="Recent sync run summaries" tabindex="0">
-              <table class="data-table">
+              <table class="data-table sync-runs">
                 <thead>
-                  <tr><th>Run</th><th>Status</th><th>Time</th><th>Outcome Counts</th><th>Last-Success Updated?</th></tr>
+                  <tr><th>Run</th><th>Status</th><th>Time</th><th>Outcome Counts</th><th>Last-Success Updated?</th><th>Details</th></tr>
                 </thead>
                 <tbody>
                   ${ov.summaries.slice(0, 5).map((s) => `
@@ -5063,8 +5123,12 @@ class SyncView {
                       <td>${escapeHtml(s.status)}</td>
                       <td>${escapeHtml(formatShortHospitalTime(s.completedAtUtc || s.startedAtUtc))}</td>
                       <td>${renderLabeledCounts(s)}</td>
-                      <td>${s.lastSuccessUpdated ? 'Yes' : 'No (preserved)'}</td>
+                      <td data-label="Last success updated?">${s.lastSuccessUpdated ? 'Yes' : 'No (preserved)'}</td>
+                      <td><button type="button" class="btn btn-sm btn-secondary" data-sync-run="${escapeHtml(s.runId)}"
+                        aria-label="View details for ${escapeHtml(s.runId)}" aria-expanded="${vm.selectedRunId === s.runId}">View details</button></td>
                     </tr>
+                    ${vm.details?.run.runId === s.runId ? this.renderRunDetails(vm.details) : ''}
+
                   `).join('')}
                 </tbody>
               </table>
@@ -5104,7 +5168,7 @@ class SyncView {
         </div>
 
         <div class="two-col">
-          <div class="detail-card">
+          <div class="detail-card sync-audit">
             <h3>Committed Audit Trail (${vm.audits.length} recent)</h3>
             ${vm.audits.length === 0 ? '<p class="helper-text">No committed updates yet.</p>' : `
               <ul class="compact-list">
@@ -5112,7 +5176,7 @@ class SyncView {
               </ul>
             `}
           </div>
-          <div class="detail-card">
+          <div class="detail-card sync-failures">
             <h3>Security &amp; Failure Log (Separate from Committed Audit, ${vm.failureLogs.length})</h3>
             ${vm.failureLogs.length === 0 ? '<p class="helper-text">No security denials, validation rejections, or failures logged.</p>' : `
               <ul class="compact-list">
@@ -5134,6 +5198,17 @@ class SyncView {
       </section>
     `;
 
+    this.rootEl.querySelectorAll('[data-sync-run]').forEach(button => {
+      button.addEventListener('click', () => {
+        this.controller.selectSyncRun(button.dataset.syncRun, this);
+        this.rootEl.querySelector('#run-title')?.focus();
+      });
+    });
+    this.rootEl.querySelector('#close-run')?.addEventListener('click', () => {
+      this.controller.selectSyncRun(null, this);
+      const buttons = this.rootEl.querySelectorAll('[data-sync-run]');
+      Array.from(buttons).find(button => button.dataset.syncRun === vm.selectedRunId)?.focus();
+    });
     const btn = this.rootEl.querySelector('#sync-start-btn');
     if (btn) btn.addEventListener('click', () => this.controller.startSync('CONN-HOSP-CORE', this));
 
@@ -5348,9 +5423,12 @@ class DemoPanelView {
           <div class="demo-grid">
             <div class="field">
               <label for="demo-persona-select">Active demo persona</label>
-              <select id="demo-persona-select">
+              <div class="persona-picker">
+                <select id="demo-persona-select">
                 ${DEMO_PERSONAS.map((p) => `<option value="${escapeHtml(p.userId)}"${p.userId === current.userId ? ' selected' : ''}>${escapeHtml(p.displayName)}</option>`).join('')}
               </select>
+                <span aria-hidden="true">${escapeHtml(current.displayName)}</span>
+              </div>
             </div>
             ${bedFreshnessHtml}
             ${syncScenarioHtml}
@@ -5419,7 +5497,6 @@ class DemoPanelView {
  * Application Composition Root (MVC + Layered Services + External Adapters).
  * Exports createHospitalApp() so both the browser UI and automated tests use identical wiring.
  */
-
 function createHospitalApp(initialPersonaId = DEMO_PERSONAS[4].userId) {
   const store = createInitialSeed();
   const simConfig = {
@@ -5540,7 +5617,11 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
     userPill.innerHTML = `<strong>${s.displayName}</strong> · Role: <code>${s.role}</code>`;
   }
 
-  async function navigate(route) {
+  async function navigate(route, resetScreen = false) {
+    if (route !== activeRoute || resetScreen) {
+      // Invalidate delayed reads and discard drafts without touching the data store.
+      Object.values(app.controllers).forEach(controller => controller.resetScreen());
+    }
     activeRoute = route;
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       const isActive = btn.dataset.route === route;
@@ -5566,15 +5647,14 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
     onPersonaChange(userId) {
       app.setSessionById(userId);
       updateUserHeader();
-      navigate(activeRoute);
+      navigate(activeRoute, true);
     },
     onSimChange() {
       navigate(activeRoute);
     },
     onReset() {
       app.reset();
-      demoPanel.render();
-      navigate(activeRoute);
+      navigate(activeRoute, true);
     },
     onInspectOutOfScopeDischarge() {
       app.controllers.discharge.inspectStay('ST-2003', views.discharges);

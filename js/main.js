@@ -161,7 +161,11 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
     userPill.innerHTML = `<strong>${s.displayName}</strong> · Role: <code>${s.role}</code>`;
   }
 
-  async function navigate(route) {
+  async function navigate(route, resetScreen = false) {
+    if (route !== activeRoute || resetScreen) {
+      // Invalidate delayed reads and discard drafts without touching the data store.
+      Object.values(app.controllers).forEach(controller => controller.resetScreen());
+    }
     activeRoute = route;
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       const isActive = btn.dataset.route === route;
@@ -187,15 +191,14 @@ if (typeof document !== 'undefined' && document.getElementById('main-view')) {
     onPersonaChange(userId) {
       app.setSessionById(userId);
       updateUserHeader();
-      navigate(activeRoute);
+      navigate(activeRoute, true);
     },
     onSimChange() {
       navigate(activeRoute);
     },
     onReset() {
       app.reset();
-      demoPanel.render();
-      navigate(activeRoute);
+      navigate(activeRoute, true);
     },
     onInspectOutOfScopeDischarge() {
       app.controllers.discharge.inspectStay('ST-2003', views.discharges);

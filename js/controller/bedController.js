@@ -10,6 +10,10 @@ export class BedController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { wardId: 'ALL', category: 'ALL' },
       loading: false,
@@ -34,7 +38,9 @@ export class BedController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.bedService.queryBeds(this.getSession(), this.state.filter);
       this.state.items = res.items;

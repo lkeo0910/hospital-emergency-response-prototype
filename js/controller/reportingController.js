@@ -8,6 +8,10 @@ export class ReportingController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { departmentId: 'ALL', period: '24h' },
       loading: false,
@@ -34,7 +38,9 @@ export class ReportingController {
     this.state.focusTarget = null;
     view.render(this.getDashboardViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       this.state.dashboardResult = this.reportingService.getOperationalDashboard(this.getSession(), this.state.filter);
       this.state.loading = false;

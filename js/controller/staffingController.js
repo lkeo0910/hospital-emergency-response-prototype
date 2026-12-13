@@ -10,6 +10,10 @@ export class StaffingController {
     this.policy = policy;
     this.getSession = getSession;
     this.simDelay = simDelay;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.state = {
       filter: { departmentId: 'ALL', roleId: 'ALL', shiftId: 'ALL' },
       loading: false,
@@ -32,7 +36,9 @@ export class StaffingController {
     this.state.focusTarget = null;
     view.render(this.getViewModel());
 
+    const requestState = this.state;
     await this.simDelay();
+    if (this.state !== requestState) return;
     try {
       const res = this.staffingService.queryStaffing(this.getSession(), this.state.filter);
       this.state.rows = res.rows;

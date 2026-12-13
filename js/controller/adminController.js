@@ -11,6 +11,10 @@ export class AdminController {
     this.policy = policy;
     this.getSession = getSession;
     this.store = store;
+    this.resetScreen();
+  }
+
+  resetScreen() {
     this.refState = {
       category: ReferenceCategory.WARD,
       items: [],
@@ -25,6 +29,7 @@ export class AdminController {
     this.syncState = {
       overview: null,
       lastRun: null,
+      selectedRunId: null,
       banner: null,
       accessError: null,
       focusTarget: null,
@@ -125,7 +130,13 @@ export class AdminController {
     view.render(this.getSyncViewModel());
   }
 
+  selectSyncRun(runId, view) {
+    this.syncState.selectedRunId = runId;
+    this.loadSync(view);
+  }
+
   startSync(connectionId, view) {
+    this.syncState.selectedRunId = null;
     this.syncState.banner = null;
     this.syncState.focusTarget = null;
     try {
@@ -182,7 +193,16 @@ export class AdminController {
   }
 
   getSyncViewModel() {
+    const { overview, selectedRunId } = this.syncState;
+    const run = overview?.summaries.find(item => item.runId === selectedRunId);
+    const details = run ? {
+      run,
+      connection: overview.connections.find(item => item.connectionId === run.connectionId),
+      conflicts: overview.conflicts.filter(item => item.runId === selectedRunId),
+      rejected: overview.rejectedEvents.filter(item => item.runId === selectedRunId),
+    } : null;
     return {
+      details,
       ...this.syncState,
       session: this.getSession(),
       audits: this.policy.hasCapability(this.getSession(), 'audit:view') ? [...this.store.audits].slice(0, 15) : [],

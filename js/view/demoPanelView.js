@@ -203,9 +203,12 @@ export class DemoPanelView {
           <div class="demo-grid">
             <div class="field">
               <label for="demo-persona-select">Active demo persona</label>
-              <select id="demo-persona-select">
+              <div class="persona-picker">
+                <select id="demo-persona-select">
                 ${DEMO_PERSONAS.map((p) => `<option value="${escapeHtml(p.userId)}"${p.userId === current.userId ? ' selected' : ''}>${escapeHtml(p.displayName)}</option>`).join('')}
               </select>
+                <span aria-hidden="true">${escapeHtml(current.displayName)}</span>
+              </div>
             </div>
             ${bedFreshnessHtml}
             ${syncScenarioHtml}
